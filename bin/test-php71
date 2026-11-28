@@ -1,0 +1,8 @@
+#!/bin/sh
+# Lint and test against a real PHP 7.1 (host PHP is newer and accepts newer syntax).
+# Needs `composer install` first (platform is pinned to 7.1.33).
+cd "$(dirname "$0")/.." || exit 1
+docker run --rm -v "$PWD":/app -w /app php:7.1-cli sh -c '
+    for f in $(find src tests examples -name "*.php"); do php -l "$f" >/dev/null || exit 1; done
+    vendor/bin/phpunit
+'

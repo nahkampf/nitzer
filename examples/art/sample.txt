@@ -1,0 +1,43 @@
+NITZER · plain text in the viewer
+═════════════════════════════════
+
+This is an ordinary UTF-8 text file. There are no escape codes in it and no
+SAUCE record, so the viewer reads it as UTF-8 and wraps it at the width of
+the window: in a 60-column window the long lines fold at 60, and at full
+screen they fold at the terminal's width, whatever that is.
+
+Accents and symbols come through as themselves: café, naïve, smörgåsbord,
+Grüße, ½ · ¾ · ±5 °C, “quotes”, — dashes —, and box drawing:
+
+    ┌──────────┬──────────┐
+    │ CP437    │ UTF-8    │
+    ├──────────┼──────────┤
+    │ .ans     │ .txt     │
+    │ .nfo     │ .md      │
+    │ .asc     │ anything │
+    └──────────┴──────────┘
+
+A file without any high bytes reads the same either way. A file with a
+SAUCE record, or bytes that are not valid UTF-8, is read as CP437, the way
+DOS and the BBS clients showed it. A UTF-8 byte order mark is dropped.
+
+Scrolling
+─────────
+  up / down          one line
+  pageup / pagedown  one window (ESC[5~ ESC[6~, or ANSI-BBS ESC[V ESC[U)
+  home / end         first / last page (ESC[H, ESC[K on ANSI-BBS too)
+
+Press f to switch between the window and full screen.
+
+ 1. The quick brown fox jumps over the lazy dog.
+ 2. Pack my box with five dozen liquor jugs.
+ 3. How vexingly quick daft zebras jump!
+ 4. Sphinx of black quartz, judge my vow.
+ 5. The five boxing wizards jump quickly.
+ 6. Jackdaws love my big sphinx of quartz.
+ 7. Waltz, bad nymph, for quick jigs vex.
+ 8. Glib jocks quiz nymph to vex dwarf.
+ 9. Bright vixens jump; dozy fowl quack.
+10. Quick wafting zephyrs vex bold Jim.
+
+— end of file —

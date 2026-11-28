@@ -1,0 +1,6 @@
+parameters:
+    # 7.1 has no typed properties, so level 6+ would demand @var on every property. Raise when worth it.
+    level: 5
+    paths:
+        - src
+        - tests
