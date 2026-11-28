@@ -3,6 +3,15 @@
     "description": "Oldschool BBS-style textmode interfaces and effects for PHP: ANSI, xterm, 16/256/truecolor.",
     "type": "library",
     "license": "MIT",
+    "keywords": ["ansi", "ansi-art", "bbs", "terminal", "tui", "cli", "console", "textmode", "xterm", "cp437",
+        "menu", "widgets", "php"],
+    "homepage": "https://github.com/nahkampf/nitzer",
+    "authors": [
+        {
+            "name": "Sebastian Utbult",
+            "homepage": "https://github.com/nahkampf"
+        }
+    ],
     "require": {
         "php": ">=7.1"
     },
