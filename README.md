@@ -217,6 +217,8 @@ For a saved screen that works on every terminal, see `Screen::save()` under [Ful
 
 ### Tables
 
+![A table in the open style: green lines, white headings, yellow and gray columns, the third one wrapping](docs/table.png)
+
 ```php
 use Nitzer\Table;
 
@@ -263,6 +265,8 @@ $c->table($rows, [
 
 ### Columns
 
+![A list of BBS message areas laid out in five columns, filled down then across](docs/columns.png)
+
 ```php
 $c->columns($names);              // as many columns as fit, filled down then across like ls
 $c->columns($names, 4);           // four columns
@@ -273,6 +277,8 @@ $lines = Nitzer\Columns::lines($items, $width, $count, $gap);   // the lines, to
 ```
 
 ### Trees
+
+![A static tree, every branch open: Nitzer, with src, Widget, examples and their files](docs/tree.png)
 
 ```php
 $c->tree(['Files' => ['Uploads' => ['demo.zip', 'tune.mod'], 'readme.txt'], 'Messages']);
@@ -404,6 +410,8 @@ highlight while another widget has the focus.
 
 #### Lightbar: `Menu`
 
+![A lightbar menu in a double box: the headings Messages and Files, a separator, Read messages highlighted](docs/lightbar.png)
+
 ```php
 use Nitzer\Widget\Menu;
 
@@ -428,6 +436,8 @@ skipped but keep their place in the indexes (above, `'Goodbye'` is index 4). `se
 
 #### Horizontal lightbar
 
+![Three horizontal lightbars: Yes No Cancel, the days of the week, and xterm-256 grays with amber](docs/hlightbar.png)
+
 ```php
 use Nitzer\Widget\HorizontalLightbar;
 
@@ -436,6 +446,8 @@ $i = $bar->handle($key);               // left/right (wrapping), home/end; enter
 ```
 
 #### Menu bar with dropdowns
+
+![A gray menu bar with the File dropdown open: New, Open..., Save, a separator and Exit, with a drop shadow](docs/menubar.png)
 
 ```php
 use Nitzer\Widget\MenuBar;
@@ -450,6 +462,8 @@ $bar->draw($c);                        // draw it last: the dropdown goes over t
 `isOpen()`, `close()`.
 
 #### Tree view
+
+![An interactive tree: Message bases open, Local highlighted with its two areas, the other branches closed](docs/treeview.png)
 
 ```php
 use Nitzer\Widget\Tree;
@@ -475,6 +489,8 @@ A static tree, every branch open: `new Tree(..., true)` with `$active = false`, 
 
 #### Line input: `Prompt`
 
+![Two line inputs: a Handle field and a Password field that shows stars, with a block cursor](docs/prompt.png)
+
 ```php
 use Nitzer\Widget\Prompt;
 
@@ -493,6 +509,8 @@ to the end), esc or ctrl-u (clear). `$allow` is a pattern each character must ma
 any other key is dropped before it is drawn. Colors: `$labelFg`, `$fg`, `$bg`.
 
 #### Formatted fields: `MaskedField`
+
+![Six formatted fields with their masks: phone, date, time, IP address, card number and a postcode](docs/masked.png)
 
 A field that only takes what its mask allows and puts in the punctuation itself.
 
@@ -528,6 +546,8 @@ literals and placeholders); `$placeholder` (`'_'`).
 
 #### Multiline: `TextArea`
 
+![A message editor on a blue text area, with two checkboxes below it: Post anonymously and Email me the replies](docs/textarea.png)
+
 ```php
 use Nitzer\Widget\TextArea;
 
@@ -544,6 +564,8 @@ The save key defaults to ctrl-d because Nitzer leaves the terminal's flow contro
 never reach the program.
 
 #### Checkboxes and radio buttons: `Choices`
+
+![Three columns of checkboxes: ascii [X], utf-8 ☐ and ☑, and custom markers <-> and <*>](docs/choices.png)
 
 ```php
 use Nitzer\Widget\Choices;
@@ -566,7 +588,7 @@ characters are the left border (`[`), right border (`]`), unselected marker (`' 
 
 #### Validation
 
-Nitzer doesn't validate; your code does, and then marks the field. `Prompt`, `MaskedField` and `TextArea` have:
+Nitzer doesn't validate; you'll have to write your own validatation. `Prompt`, `MaskedField` and `TextArea` can however be marked like so: 
 
 ```php
 if (!checkdate($m, $d, $y)) {
@@ -581,6 +603,8 @@ $date->isInvalid();
 ```
 
 ### Progress bars
+
+![Five simple progress bars: the defaults, ascii dashes, spaces on backgrounds, shades, and whole steps](docs/progress.png)
 
 ```php
 use Nitzer\Widget\ProgressBar;
@@ -631,6 +655,8 @@ forwards, then back. `frame()` is the character shown now.
 
 ### Message boxes
 
+![A gray Transfer dialog with a drop shadow: Choose a protocol for the download, with Zmodem, Xmodem, Ymodem and Cancel buttons](docs/messagebox.png)
+
 ```php
 use Nitzer\Widget\MessageBox;
 
@@ -644,6 +670,7 @@ Left/right/tab move, enter or space chooses, a button's first letter jumps to it
 `$shadowBg`.
 
 ### Pager and ANSI art
+Use this to view a textfile or ANSI art. Scrollable up/down. SAUCE records will be read but stripped from output.
 
 ```php
 use Nitzer\Art;
