@@ -24,7 +24,8 @@ final class Spinner
     public const ASCII_SPIN = ['-', '\\', '|', '/'];
     /** ping-pong: up to █ and back down, see pingpong() */
     public const BLOCK = ['░', '▒', '▓', '█', '▓', '▒'];
-    // from sindresorhus/cli-spinners (MIT); their intervals: flip 70000, star2 80000, dots 80000, arc 100000
+    // from sindresorhus/cli-spinners (MIT, notice in LICENSE)
+    // their intervals: flip 70000, star2 80000, dots 80000, arc 100000
     public const FLIP = ['_', '_', '_', '-', '`', '`', "'", '´', '-', '_', '_', '_'];
     public const STAR2 = ['+', 'x', '*'];
     public const DOTS = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
