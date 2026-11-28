@@ -1,7 +1,8 @@
 {
-    "name": "nitzer/nitzer",
+    "name": "nahkampf/nitzer",
     "description": "Oldschool BBS-style textmode interfaces and effects for PHP: ANSI, xterm, 16/256/truecolor.",
     "type": "library",
+    "license": "MIT",
     "require": {
         "php": ">=7.1"
     },
