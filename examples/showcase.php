@@ -989,8 +989,11 @@ function demoForm(): callable
     };
 }
 
-/** A sysop log that keeps coming, next to a JSON document in colors (two themes), each in a LogView. */
-function demoLogJson(): callable
+/**
+ * A sysop log that keeps coming (a Loop timer adds the lines), next to a JSON document in colors (two themes),
+ * each in a LogView.
+ */
+function demoLogJson(Loop $loop): callable
 {
     $log = new LogView(3, 4, 38, 16, 200);
     $doc = new LogView(45, 4, 32, 16);
@@ -1020,27 +1023,36 @@ function demoLogJson(): callable
     ];
     $panes = [$log, $doc];
     $focus = 0;
-    $wait = 0.0;
     $paused = false;
+    $timer = $loop->every(0.7, function () use ($log, $names, $events, &$paused): void {
+        if (!$paused) {
+            [$text, $color] = $events[array_rand($events)];
+            $log->addLines([[
+                [date('H:i:s') . ' ', Color::ansi(Color::DARK_GRAY)],
+                [sprintf($text, $names[array_rand($names)]), Color::ansi($color)],
+            ]]);
+        }
+    });
 
     return function (float $dt, array $keys, Canvas $c) use (
+        $loop,
+        $timer,
         $log,
         $doc,
         $json,
         $themes,
         $show,
-        $names,
-        $events,
         $panes,
         &$theme,
         &$focus,
-        &$wait,
         &$paused
     ): bool {
         foreach ($keys as $k) {
             $hit = clicked($k, $panes);
             $focus = $hit ?? ($k === 'tab' ? 1 - $focus : $focus);
             if ($k === 'esc' || $k === 'q') {
+                $loop->cancel($timer); // the timer belongs to the Loop: it would keep adding lines
+
                 return false;
             } elseif ($k === 'p') {
                 $paused = !$paused;
@@ -1051,15 +1063,6 @@ function demoLogJson(): callable
             } elseif ($k !== 'tab') {
                 $panes[$focus]->handle($k);
             }
-        }
-        $wait -= $dt;
-        if (!$paused && $wait <= 0) {
-            $wait = 0.4 + mt_rand(0, 100) / 100;
-            [$text, $color] = $events[array_rand($events)];
-            $log->addLines([[
-                [date('H:i:s') . ' ', Color::ansi(Color::DARK_GRAY)],
-                [sprintf($text, $names[array_rand($names)]), Color::ansi($color)],
-            ]]);
         }
         frame($c, 'json and a log', 'tab: switch  arrows/page/home/end: scroll  p: pause  t: theme', 'esc: back');
         $state = $paused ? ', paused' : ($log->following() ? '' : ', scrolled back');
@@ -2508,7 +2511,9 @@ $effects = [
 ];
 $viewer = [
     ['JSON and a log', 'A sysop log that keeps coming and wraps, and a JSON document pretty printed in colors, '
-        . 'each in a LogView you can scroll back.', 'demoLogJson'],
+        . 'each in a LogView you can scroll back.', function () use (&$loop) {
+            return demoLogJson($loop);
+        }],
     ['Sample', 'A small piece made for Nitzer: block shading, cursor forward, iCE colors, and enough rows to scroll '
         . '(examples/art/make-sample.php writes it).', function () {
             return demoArt('sample.ans');

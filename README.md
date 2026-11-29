@@ -585,6 +585,18 @@ by. `$resized` (leave the parameter out if you don't need it) is true on the fir
 changed size: widgets have fixed positions, so that is the moment to place them again from
 `$canvas->width()` and `height()`. Code that draws relative to those every frame needs nothing.
 
+**Timers** run a function later, or again and again, just before a tick, so they're accurate to within a frame:
+
+```php
+$id = $loop->after(3.0, function () use (&$toast) { $toast = null; });   // once, in 3 seconds
+$loop->every(5.0, function () use ($log) { $log->add(newMail()); });     // every 5 s; return false to stop
+$loop->cancel($id);                                                      // a timer that ran already: fine
+```
+
+They belong to the Loop, not to a screen, so cancel a screen's timers when it's left. They keep counting
+between `run()` calls. A repeating timer that fell behind (a slow frame) runs once, not once for every time it
+missed. `$loop->fire($now)` runs the ones due at `$now`, which is what `run()` does, and is handy in tests.
+
 Keys are plain strings: printable characters as themselves (`'a'`, `'é'`), `'space'`, `'enter'`, `'tab'`,
 `'backspace'`, `'esc'`, `'up'`, `'down'`, `'left'`, `'right'`, `'home'`, `'end'`, `'insert'`, `'delete'`,
 `'pageup'`, `'pagedown'`, `'f1'`..`'f12'`, with prefixes `ctrl-`, `alt-`, `shift-` (`'ctrl-d'`,
