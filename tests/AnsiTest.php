@@ -49,6 +49,15 @@ final class AnsiTest extends TestCase
         $this->assertSame("\e[0;5;37m", $a->sgr(Color::ansi(Color::LIGHT_GRAY), null, Ansi::BLINK));
     }
 
+    public function testDimItalicStrikeOnXtermOnly(): void
+    {
+        $all = Ansi::DIM | Ansi::ITALIC | Ansi::STRIKE | Ansi::UNDERLINE;
+        $this->assertSame("\e[0;2;3;4;9m", $this->ansi(['terminal' => 'xterm'])->sgr(null, null, $all));
+        $this->assertSame("\e[0;4m", $this->ansi(['terminal' => 'ansi'])->sgr(null, null, $all)); // BBS: left out
+        $markup = new \Nitzer\Markup($this->ansi(['terminal' => 'xterm']));
+        $this->assertSame("\e[0;3mx\e[0;3;9my\e[0;9mz", $markup->parse('@@italic@@x@@strike@@y@@/italic@@z'));
+    }
+
     public function testNativeBlinkAttribute(): void
     {
         $this->assertSame("\e[0;5m", $this->ansi(['terminal' => 'xterm'])->sgr(null, null, Ansi::BLINK_NATIVE));

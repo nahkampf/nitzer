@@ -17,6 +17,7 @@ namespace Nitzer;
  *                  light_green, light_cyan, light_red, light_magenta, yellow, white), 16-255 (xterm-256),
  *                  #rrggbb (truecolor), or default (the terminal's own)
  *   bold  underline  reverse  blink  nblink      on; /bold etc. turns one off again
+ *   dim  italic  strike                          the same, xterm profile only (left out on the ansi one)
  *                  blink is the terminal's (SGR 5); nblink is Nitzer's own, drawn by Screen on a Canvas (in a
  *                  string it can only fall back to SGR 5)
  *   reset          everything back to the default (SGR 0)
@@ -49,7 +50,8 @@ final class Markup
         'light_red' => 12, 'light_magenta' => 13, 'yellow' => 14, 'white' => 15,
     ];
     private const ATTRS = [
-        'bold' => Ansi::BOLD, 'underline' => Ansi::UNDERLINE, 'reverse' => Ansi::REVERSE,
+        'bold' => Ansi::BOLD, 'underline' => Ansi::UNDERLINE, 'reverse' => Ansi::REVERSE, 'dim' => Ansi::DIM,
+        'italic' => Ansi::ITALIC, 'strike' => Ansi::STRIKE,
         'blink' => Ansi::BLINK_NATIVE, 'nblink' => Ansi::BLINK,
     ];
     private const MOVES = ['up' => 'A', 'down' => 'B', 'right' => 'C', 'left' => 'D'];

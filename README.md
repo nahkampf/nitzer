@@ -182,6 +182,12 @@ Attributes are bit flags on `Nitzer\Ansi`, combined with `|`:
 | `Ansi::REVERSE` | swap foreground and background |
 | `Ansi::BLINK` | blink; on a Screen drawn by Nitzer itself like DOS (see `blink` in Config) |
 | `Ansi::BLINK_NATIVE` | always the terminal's own blink (SGR 5) |
+| `Ansi::DIM` | fainter text (SGR 2); xterm profile only |
+| `Ansi::ITALIC` | italic (SGR 3); xterm profile only |
+| `Ansi::STRIKE` | struck through (SGR 9); xterm profile only |
+
+Dim, italic and strike are left out on the ansi profile, because BBS clients don't have them. Most xterm-type
+terminals do all three. Some show dim as a darker color, and the Linux console shows italic as a color.
 
 `Ansi` is also where every escape sequence is built. You rarely need it directly, but it is there:
 
@@ -443,6 +449,7 @@ $s = (new Markup($term->ansi()))->parse($text);   // the same, outside a Console
 |---|---|
 | `@@fg:N@@`, `@@bg:N@@` | `N` is 0-15 (DOS numbers), a name (`yellow`, `light_cyan`, ... as the Color constants, lowercase), 16-255 (xterm-256), `#rrggbb`, or `default` |
 | `@@bold@@`, `@@underline@@`, `@@reverse@@` | on; `@@/bold@@` etc. turns one off |
+| `@@dim@@`, `@@italic@@`, `@@strike@@` | the same; xterm profile only |
 | `@@blink@@` | the terminal's blink (SGR 5) |
 | `@@nblink@@` | Nitzer's blink: really blinks on a Canvas; in a string it can only be SGR 5 |
 | `@@reset@@` | everything back to the default |

@@ -18,8 +18,19 @@ final class Ansi
     public const REVERSE = 8;
     /** Always SGR 5, however it looks on this terminal. BLINK follows Config::blink() (software by default). */
     public const BLINK_NATIVE = 16;
+    /** Fainter text (SGR 2). xterm profile only, like ITALIC and STRIKE: left out on the ansi one. */
+    public const DIM = 32;
+    /** SGR 3. Most xterm-type terminals; the Linux console shows a color instead. */
+    public const ITALIC = 64;
+    /** Struck through (SGR 9). */
+    public const STRIKE = 128;
+    /** What BBS clients don't have: taken out on the ansi profile. */
+    private const XTERM_ONLY = self::DIM | self::ITALIC | self::STRIKE;
 
-    private const ATTR_CODES = [self::BOLD => 1, self::UNDERLINE => 4, self::BLINK => 5, self::REVERSE => 7];
+    private const ATTR_CODES = [
+        self::BOLD => 1, self::DIM => 2, self::ITALIC => 3, self::UNDERLINE => 4, self::BLINK => 5, self::REVERSE => 7,
+        self::STRIKE => 9,
+    ];
 
     private $config;
 
@@ -39,6 +50,9 @@ final class Ansi
         }
         if ($ice) {
             $attrs &= ~self::BLINK; // iCE: the blink bit is the 16th background color
+        }
+        if (!$xterm) {
+            $attrs &= ~self::XTERM_ONLY; // a BBS client would show them as something else, or garbage
         }
         $p = [];
         $bgp = [];

@@ -146,18 +146,21 @@ function pageAttrs(Canvas $c, Config $cfg): void
     frame($c, 'attributes', 'compare the two blinks: Nitzer-drawn (like DOS) and the terminal\'s own');
     $white = Color::ansi(Color::WHITE);
     $green = Color::ansi(Color::LIGHT_GREEN);
+    $xterm = $cfg->terminal() === 'xterm' ? '' : ' (xterm only)';
     $rows = [
         ['normal', 0], ['bold', Ansi::BOLD], ['underline', Ansi::UNDERLINE], ['reverse', Ansi::REVERSE],
         ['BLINK (' . $cfg->blink() . ')', Ansi::BLINK],
         ['BLINK_NATIVE (SGR 5)', Ansi::BLINK_NATIVE],
+        ["dim$xterm", Ansi::DIM], ["italic$xterm", Ansi::ITALIC], ["strike$xterm", Ansi::STRIKE],
     ];
     foreach ($rows as $i => [$label, $attrs]) {
-        $c->text(4, 3 + $i * 2, str_pad($label, 22), $white, null, $attrs & ~(Ansi::BLINK | Ansi::BLINK_NATIVE));
-        $c->text(28, 3 + $i * 2, 'The quick brown fox', $green, null, $attrs);
+        $c->text(4, 3 + $i + intdiv($i, 3), str_pad($label, 22), $white, null, $attrs & ~(Ansi::BLINK | Ansi::BLINK_NATIVE));
+        $c->text(28, 3 + $i + intdiv($i, 3), 'The quick brown fox', $green, null, $attrs);
     }
     $c->text(4, 16, 'BLINK: Screen draws it, off phase = background. Same everywhere, works with iCE.', $white);
     $c->text(4, 17, 'BLINK_NATIVE: sent as SGR 5; how it looks is up to your terminal.', $white);
     $c->text(4, 18, 'Run with blink=native to make BLINK use SGR 5 too; with ice=1 native blink is unavailable.', $white);
+    $c->text(4, 19, 'Dim, italic and strike: xterm profile only (BBS clients don\'t have them).', $white);
 }
 
 function previewBox(Canvas $c, int $x, int $y, int $w, int $h, array $v, string $title, array $lines): void
