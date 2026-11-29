@@ -24,6 +24,22 @@ use PHPUnit\Framework\TestCase;
 
 final class WidgetTest extends TestCase
 {
+    public function testPastedTextIsTypedAndNeverSubmits(): void
+    {
+        $p = new \Nitzer\Widget\Prompt(0, 0, 'Name:', 20);
+        $this->assertFalse($p->handle("paste:ann\nbob"));          // the line break is a space, not enter
+        $this->assertSame('ann bob', $p->text());
+        $t = new \Nitzer\Widget\TextArea(0, 0, 20, 3);
+        $t->handle("paste:one\ntwo");
+        $this->assertSame("one\ntwo", $t->text());
+        $n = new \Nitzer\Widget\NumberField(0, 0, 'N:', 0, 999, 5);
+        $n->handle('paste:42x');
+        $n->handle('enter');
+        $this->assertSame(42, $n->value());
+        $this->assertTrue((new \Nitzer\Config(['terminal' => 'xterm']))->paste());
+        $this->assertFalse((new \Nitzer\Config(['terminal' => 'ansi']))->paste());
+    }
+
     public function testTextHelpers(): void
     {
         $this->assertSame(3, Text::width('aé€'));

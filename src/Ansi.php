@@ -149,6 +149,59 @@ final class Ansi
         return $this->config->terminal() === 'xterm' ? "\e[?1049l" : '';
     }
 
+    /** Ask for mouse reports: presses, releases and drags, in the SGR form. Terminal::mouse() sends it. */
+    public function mouseOn(): string
+    {
+        return "\e[?1000h\e[?1002h\e[?1006h";
+    }
+
+    public function mouseOff(): string
+    {
+        return "\e[?1006l\e[?1002l\e[?1000l";
+    }
+
+    /** Bracketed paste: the terminal marks a paste with ESC[200~ and ESC[201~. Terminal::enter() sends it. */
+    public function pasteOn(): string
+    {
+        return "\e[?2004h";
+    }
+
+    public function pasteOff(): string
+    {
+        return "\e[?2004l";
+    }
+
+    /**
+     * $text as a clickable link to $url (OSC 8: most xterm-type terminals; others show the text and ignore the
+     * rest). On the ansi profile, just $text: BBS clients would print the sequence.
+     */
+    public function link(string $url, string $text): string
+    {
+        return $this->linkStart($url) . $text . $this->linkStart('');
+    }
+
+    /** Start a link to $url ('' ends it): what follows is the link text. Nothing on the ansi profile. */
+    public function linkStart(string $url): string
+    {
+        return $this->config->terminal() === 'xterm' ? "\e]8;;" . self::clean($url) . "\e\\" : '';
+    }
+
+    /**
+     * Put $text on the clipboard of the user's machine (OSC 52; iTerm2, kitty, WezTerm, Windows Terminal, foot,
+     * tmux with set-clipboard on, xterm with allowWindowOps). Works over ssh and telnet too, since the terminal
+     * does it. Nothing on the ansi profile, and no answer either way: a terminal that doesn't do it ignores it.
+     */
+    public function clipboard(string $text): string
+    {
+        return $this->config->terminal() === 'xterm' ? "\e]52;c;" . base64_encode($text) . "\e\\" : '';
+    }
+
+    /** Control characters out (they could end the sequence early and start another one). */
+    private static function clean(string $s): string
+    {
+        return (string) preg_replace('/\p{Cc}/u', '', $s);
+    }
+
     public function cursorHide(): string
     {
         return "\e[?25l";

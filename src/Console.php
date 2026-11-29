@@ -16,9 +16,8 @@ use Nitzer\Widget\Tree;
  *   $bar = $c->progress(100);                 // see ProgressBar
  *
  * tab() indents everything the next output command prints (every line of it), and that output is laid out in
- * the width that is left. Widths default to the terminal's width, read once when first needed.
- *
- * ponytail: the terminal width is not tracked after that; call setWidth() if the window can be resized.
+ * the width that is left. Widths default to the terminal's width (Config size: fixed, or followed as the window
+ * is resized; lines already printed stay as the terminal rewrapped them). setWidth() pins a width of your own.
  */
 final class Console
 {
@@ -26,7 +25,6 @@ final class Console
     public $tabWidth = 4;
 
     private $term;
-    private $ansi;
     private $width;
     private $tabs = 0;
     private $centered = false;
@@ -34,18 +32,13 @@ final class Console
     public function __construct(?Terminal $term = null, ?int $width = null)
     {
         $this->term = $term ?? new Terminal(new Config());
-        $this->ansi = $this->term->ansi();
         $this->width = $width === null ? null : max(1, $width);
     }
 
-    /** The terminal's width in cells (cached). */
+    /** The width in cells: the one set, or the terminal's. */
     public function width(): int
     {
-        if ($this->width === null) {
-            $this->width = $this->term->size()[0];
-        }
-
-        return $this->width;
+        return $this->width ?? $this->term->liveSize()[0];
     }
 
     public function setWidth(?int $width): self
@@ -121,7 +114,7 @@ final class Console
     /** Markup (@@fg:15@@, @@locate:5,10@@, ...: see Markup) as a string for this terminal, to write() or keep. */
     public function parse(string $markup): string
     {
-        return (new Markup($this->ansi))->parse($markup);
+        return (new Markup($this->term->ansi()))->parse($markup);
     }
 
     /** Send a string to the terminal as it is: escape sequences included, no indent, no newline. */
@@ -132,10 +125,29 @@ final class Console
         return $this;
     }
 
+    /**
+     * Print $text as a clickable link to $url, without a line break (OSC 8, on the xterm profile; elsewhere
+     * just the text). The colors are optional.
+     */
+    public function link(string $text, string $url, ?Color $fg = null, ?Color $bg = null, int $attrs = 0): self
+    {
+        $ansi = $this->term->ansi();
+
+        return $this->inline($ansi->linkStart($url) . $this->style($text, $fg, $bg, $attrs) . $ansi->linkStart(''));
+    }
+
+    /** Put $text on the user's clipboard (OSC 52; see Ansi::clipboard() for the terminals that do it). */
+    public function copy(string $text): self
+    {
+        $this->term->write($this->term->ansi()->clipboard($text));
+
+        return $this;
+    }
+
     /** Back to the terminal's default colors and attributes (SGR 0). */
     public function reset(): self
     {
-        $this->term->write($this->ansi->reset());
+        $this->term->write($this->term->ansi()->reset());
 
         return $this;
     }
@@ -143,7 +155,7 @@ final class Console
     /** Clear the screen and move the cursor home. */
     public function clear(): self
     {
-        $this->term->write($this->ansi->clearScreen());
+        $this->term->write($this->term->ansi()->clearScreen());
 
         return $this;
     }
@@ -214,7 +226,7 @@ final class Console
     /** Move the cursor to $row, $col (1-based; 1, 1 is the top left). */
     public function locate(int $row, int $col): self
     {
-        $this->term->write($this->ansi->moveTo(max(1, $col), max(1, $row)));
+        $this->term->write($this->term->ansi()->moveTo(max(1, $col), max(1, $row)));
 
         return $this;
     }
@@ -222,7 +234,7 @@ final class Console
     /** Save the cursor position, DEC style (ESC 7; also saves the colors). xterm and most VT terminals. */
     public function saveDec(): self
     {
-        $this->term->write($this->ansi->saveDec());
+        $this->term->write($this->term->ansi()->saveDec());
 
         return $this;
     }
@@ -230,7 +242,7 @@ final class Console
     /** Restore the position saved by saveDec() (ESC 8). */
     public function restoreDec(): self
     {
-        $this->term->write($this->ansi->restoreDec());
+        $this->term->write($this->term->ansi()->restoreDec());
 
         return $this;
     }
@@ -238,7 +250,7 @@ final class Console
     /** Save the cursor position, SCO style (CSI s). ANSI.SYS, BBS clients and most xterms. */
     public function saveSco(): self
     {
-        $this->term->write($this->ansi->saveSco());
+        $this->term->write($this->term->ansi()->saveSco());
 
         return $this;
     }
@@ -246,7 +258,7 @@ final class Console
     /** Restore the position saved by saveSco() (CSI u). */
     public function restoreSco(): self
     {
-        $this->term->write($this->ansi->restoreSco());
+        $this->term->write($this->term->ansi()->restoreSco());
 
         return $this;
     }
@@ -258,7 +270,7 @@ final class Console
      */
     public function saveScreen(): self
     {
-        $this->term->write($this->ansi->altScreenOn());
+        $this->term->write($this->term->ansi()->altScreenOn());
 
         return $this;
     }
@@ -266,7 +278,7 @@ final class Console
     /** Back to the screen saveScreen() kept (CSI ?1049l). */
     public function restoreScreen(): self
     {
-        $this->term->write($this->ansi->altScreenOff());
+        $this->term->write($this->term->ansi()->altScreenOff());
 
         return $this;
     }
@@ -274,7 +286,7 @@ final class Console
     /** Hide the cursor (DECTCEM, CSI ?25l). */
     public function hideCursor(): self
     {
-        $this->term->write($this->ansi->cursorHide());
+        $this->term->write($this->term->ansi()->cursorHide());
 
         return $this;
     }
@@ -282,14 +294,14 @@ final class Console
     /** Show the cursor (DECTCEM, CSI ?25h). */
     public function showCursor(): self
     {
-        $this->term->write($this->ansi->cursorShow());
+        $this->term->write($this->term->ansi()->cursorShow());
 
         return $this;
     }
 
     private function move(int $count, string $dir): self
     {
-        $this->term->write($this->ansi->cursorMove($count, $dir));
+        $this->term->write($this->term->ansi()->cursorMove($count, $dir));
 
         return $this;
     }
@@ -318,7 +330,7 @@ final class Console
     public function table($rows, array $options = []): self
     {
         $table = $rows instanceof Table ? $rows : new Table($rows, $options);
-        $this->emit($table->lines($this->usable(), $this->ansi), null, null, 0);
+        $this->emit($table->lines($this->usable(), $this->term->ansi()), null, null, 0);
 
         return $this;
     }
@@ -343,11 +355,11 @@ final class Console
     public function progress(int $total, int $barWidth = 30): ProgressBar
     {
         $bar = new ProgressBar($total, $barWidth);
-        $pad = $this->centered ? $this->centerPad([$bar->render($this->ansi, $this->usable() - 1)]) : 0;
+        $pad = $this->centered ? $this->centerPad([$bar->render($this->term->ansi(), $this->usable() - 1)]) : 0;
         $this->centered = false;
         $indent = $this->indent() . str_repeat(' ', $pad);
 
-        return $bar->attach([$this->term, 'write'], $this->ansi, $this->width() - 1, $indent);
+        return $bar->attach([$this->term, 'write'], $this->term->ansi(), $this->width() - 1, $indent);
     }
 
     /** The width left after the pending tabs. */
@@ -365,12 +377,13 @@ final class Console
         return $indent;
     }
 
-    /** Left padding that centers the widest of $lines in the usable width (SGR codes do not count). */
+    /** Left padding that centers the widest of $lines in the usable width (SGR codes and links do not count). */
     private function centerPad(array $lines): int
     {
         $widest = 0;
         foreach ($lines as $line) {
-            $widest = max($widest, Text::width((string) preg_replace('/\e\[[0-9;:]*m/', '', $line)));
+            $plain = (string) preg_replace('/\e\[[0-9;:]*m|\e\]8;;[^\e]*\e\\\\/', '', $line);
+            $widest = max($widest, Text::width($plain));
         }
 
         return max(0, intdiv($this->usable() - $widest, 2));
@@ -378,7 +391,9 @@ final class Console
 
     private function style(string $text, ?Color $fg, ?Color $bg, int $attrs): string
     {
-        return $fg === null && $bg === null && $attrs === 0 ? $text : $this->ansi->wrap($text, $fg, $bg, $attrs);
+        $plain = $fg === null && $bg === null && $attrs === 0;
+
+        return $plain ? $text : $this->term->ansi()->wrap($text, $fg, $bg, $attrs);
     }
 
     /** @param string[] $lines */

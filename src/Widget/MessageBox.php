@@ -41,6 +41,10 @@ final class MessageBox
     private $buttons;
     private $selected = 0;
     private $innerWidth;
+    /** @var int[][] [x, y, w] of each button as last drawn */
+    private $hits = [];
+    /** @var int[] [x, y, w, h] of the box as last drawn */
+    private $box = [0, 0, 0, 0];
 
     /** @param string[] $buttons */
     public function __construct(string $title, string $message, array $buttons = ['OK'], int $maxWidth = 56)
@@ -67,6 +71,19 @@ final class MessageBox
     /** @return int|null */
     public function handle(string $key): ?int
     {
+        $mouse = Input::mouse($key);
+        if ($mouse !== null) {
+            [$button, $x, $y, $action] = $mouse;
+            foreach ($this->hits as $i => [$bx, $by, $bw]) {
+                if ($button === 'left' && $action === 'press' && $y === $by && $x >= $bx && $x < $bx + $bw) {
+                    $this->selected = $i;
+
+                    return $i;
+                }
+            }
+
+            return null;
+        }
         $n = count($this->buttons);
         switch ($key) {
             case 'left':
@@ -94,6 +111,14 @@ final class MessageBox
         return null;
     }
 
+    /** Is the cell at x, y in the box (as last drawn; for mouse clicks: a click on a button chooses it)? */
+    public function contains(int $x, int $y): bool
+    {
+        [$bx, $by, $bw, $bh] = $this->box;
+
+        return $x >= $bx && $x < $bx + $bw && $y >= $by && $y < $by + $bh;
+    }
+
     public function draw(Canvas $c): void
     {
         $w = $this->innerWidth + 4;
@@ -111,7 +136,10 @@ final class MessageBox
             $c->text($x + 2, $y + 2 + $i, $line, $this->fg, $this->bg);
         }
         $bx = $x + intdiv($w - $this->rowWidth(), 2);
+        $this->box = [$x, $y, $w, $h];
+        $this->hits = [];
         foreach ($this->buttons as $i => $label) {
+            $this->hits[$i] = [$bx, $y + $h - 2, Text::width($label) + 4];
             $on = $i === $this->selected;
             $c->text(
                 $bx,

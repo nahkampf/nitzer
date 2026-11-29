@@ -6,21 +6,131 @@ namespace Nitzer;
 
 /**
  * UTF-8 string helpers without ext-mbstring.
- * ponytail: every character counts as one cell; wide (CJK) and combining characters will misalign.
+ *
+ * A "character" here is what takes a place on screen (a grapheme cluster): a letter with its accents, an emoji
+ * with its modifiers, a flag. Most take one cell; CJK and emoji take two (cells()), and Canvas gives them two.
+ * ponytail: the wide ranges are the main CJK, Hangul, fullwidth and emoji blocks, not the full Unicode tables;
+ * ambiguous-width characters (some symbols in East Asian fonts) count as one.
  */
 final class Text
 {
-    /** @return string[] */
+    /** Code point ranges two cells wide. */
+    private const WIDE = [
+        [0x1100, 0x115F], [0x231A, 0x231B], [0x2329, 0x232A], [0x23E9, 0x23EC], [0x23F0, 0x23F0],
+        [0x23F3, 0x23F3], [0x25FD, 0x25FE], [0x2614, 0x2615], [0x2648, 0x2653], [0x267F, 0x267F],
+        [0x2693, 0x2693], [0x26A1, 0x26A1], [0x26AA, 0x26AB], [0x26BD, 0x26BE], [0x26C4, 0x26C5],
+        [0x26CE, 0x26CE], [0x26D4, 0x26D4], [0x26EA, 0x26EA], [0x26F2, 0x26F3], [0x26F5, 0x26F5],
+        [0x26FA, 0x26FA], [0x26FD, 0x26FD], [0x2705, 0x2705], [0x270A, 0x270B], [0x2728, 0x2728],
+        [0x274C, 0x274C], [0x274E, 0x274E], [0x2753, 0x2755], [0x2757, 0x2757], [0x2795, 0x2797],
+        [0x27B0, 0x27B0], [0x27BF, 0x27BF], [0x2B1B, 0x2B1C], [0x2B50, 0x2B50], [0x2B55, 0x2B55],
+        [0x2E80, 0x303E], [0x3041, 0x33FF], [0x3400, 0x4DBF], [0x4E00, 0x9FFF], [0xA000, 0xA4CF],
+        [0xA960, 0xA97F], [0xAC00, 0xD7A3], [0xF900, 0xFAFF], [0xFE10, 0xFE19], [0xFE30, 0xFE6F],
+        [0xFF00, 0xFF60], [0xFFE0, 0xFFE6], [0x16FE0, 0x18AFF], [0x1B000, 0x1B2FF], [0x1F004, 0x1F004],
+        [0x1F0CF, 0x1F0CF], [0x1F18E, 0x1F18E], [0x1F191, 0x1F19A], [0x1F200, 0x1F2FF], [0x1F300, 0x1F64F],
+        [0x1F680, 0x1F6FF], [0x1F7E0, 0x1F7EB], [0x1F90C, 0x1F9FF], [0x1FA70, 0x1FAFF], [0x20000, 0x3FFFD],
+    ];
+
+    /** @var int[] cells by character, for the ones seen */
+    private static $cells = [];
+
+    /** @return string[] the characters (grapheme clusters: accents stay with their letter) */
     public static function chars(string $s): array
     {
-        $parts = preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY);
+        if (preg_match('/^[\x20-\x7E]*$/', $s) === 1) { // plain ASCII: the quick way
+            return $s === '' ? [] : str_split($s);
+        }
 
-        return $parts === false ? [] : $parts;
+        return preg_match_all('/\X/u', $s, $m) === false ? [] : $m[0];
     }
 
+    /** Cells a string takes on screen. */
     public static function width(string $s): int
     {
-        return count(self::chars($s));
+        if (preg_match('/^[\x20-\x7E]*$/', $s) === 1) {
+            return strlen($s);
+        }
+        $w = 0;
+        foreach (self::chars($s) as $ch) {
+            $w += self::cells($ch);
+        }
+
+        return $w;
+    }
+
+    /** Cells one character (from chars()) takes: 2 for CJK and emoji, else 1. */
+    public static function cells(string $ch): int
+    {
+        if (isset(self::$cells[$ch])) {
+            return self::$cells[$ch];
+        }
+        $wide = false;
+        if (strlen($ch) >= 3) {
+            if (strpos($ch, "\u{FE0F}") !== false || preg_match('/^[\x{1F1E6}-\x{1F1FF}]{2}/u', $ch) === 1) {
+                $wide = true; // emoji presentation asked for, or a flag
+            } else {
+                $cp = self::codePoint($ch);
+                foreach (self::WIDE as [$from, $to]) {
+                    if ($cp >= $from && $cp <= $to) {
+                        $wide = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (count(self::$cells) > 4096) {
+            self::$cells = []; // a bound, not an LRU
+        }
+
+        return self::$cells[$ch] = $wide ? 2 : 1;
+    }
+
+    /** At most $width cells of $s: whole characters, so a wide one that doesn't fit is left out. */
+    public static function cut(string $s, int $width): string
+    {
+        if (preg_match('/^[\x20-\x7E]*$/', $s) === 1) {
+            return substr($s, 0, max(0, $width));
+        }
+        $out = '';
+        foreach (self::chars($s) as $ch) {
+            $width -= self::cells($ch);
+            if ($width < 0) {
+                break;
+            }
+            $out .= $ch;
+        }
+
+        return $out;
+    }
+
+    /** The last $width cells of $s, whole characters: for the end of a long path or of text being typed. */
+    public static function tail(string $s, int $width): string
+    {
+        $out = '';
+        foreach (array_reverse(self::chars($s)) as $ch) {
+            $width -= self::cells($ch);
+            if ($width < 0) {
+                break;
+            }
+            $out = $ch . $out;
+        }
+
+        return $out;
+    }
+
+    /** The first code point of a UTF-8 string. */
+    private static function codePoint(string $ch): int
+    {
+        $b = ord($ch[0]);
+        if ($b < 0x80) {
+            return $b;
+        }
+        $n = $b >= 0xF0 ? 3 : ($b >= 0xE0 ? 2 : 1);
+        $cp = $b & (0x3F >> $n);
+        for ($i = 1; $i <= $n && $i < strlen($ch); $i++) {
+            $cp = ($cp << 6) | (ord($ch[$i]) & 0x3F);
+        }
+
+        return $cp;
     }
 
     public static function pad(string $s, int $width): string
@@ -67,9 +177,10 @@ final class Text
                         $line = '';
                     } else { // alone on a line and still too long: cut it
                         $cut = $hyphenate && $width > 1 ? $width - 1 : $width;
-                        $chars = self::chars($word);
-                        $lines[] = implode('', array_slice($chars, 0, $cut)) . ($cut < $width ? '-' : '');
-                        $word = implode('', array_slice($chars, $cut));
+                        $head = self::cut($word, $cut);
+                        $head = $head !== '' ? $head : self::chars($word)[0]; // a wide one in a 1-cell width
+                        $lines[] = $head . ($cut < $width ? '-' : '');
+                        $word = (string) substr($word, strlen($head));
                     }
                 }
             }

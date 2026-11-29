@@ -82,6 +82,17 @@ final class ProgressBar
         return (int) floor($this->width * max(0, min($this->max, $this->value)) / $this->max);
     }
 
+    /**
+     * Put it somewhere else (a Layout rectangle: ->move(...$rect)): x, y and the width; null keeps it.
+     * It is one row high, so a height is ignored.
+     */
+    public function move(int $x, int $y, ?int $width = null, ?int $height = null): void
+    {
+        $this->x = $x;
+        $this->y = $y;
+        $this->width = $width ?? $this->width;
+    }
+
     public function draw(Canvas $c): void
     {
         $filled = $this->filled();

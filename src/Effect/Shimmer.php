@@ -83,7 +83,8 @@ final class Shimmer
                 continue;
             }
             $d = abs(($this->right ? $i : $this->visible - 1 - $i) - $peak);
-            $c->put($x + $col++, $y + $row, $ch, $d < $n ? $this->colors[$d] : $fg, $bg, $attrs);
+            $c->text($x + $col, $y + $row, $ch, $d < $n ? $this->colors[$d] : $fg, $bg, $attrs); // wide: two cells
+            $col += Text::cells($ch);
             $i++;
         }
     }

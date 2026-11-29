@@ -1,0 +1,22 @@
+# 0.2.0 (2026-11-29)
+- Telnet and raw connections: `input=telnet` negotiates with the client, reads window size (NAWS) and terminal type (TTYPE), picks profile, charset and colors from it. `input=raw` for BBSes that do the protocol themselves.
+- `examples/serve.php`: small telnet server that runs a script per "caller". Try the showcase from SyncTERM or `telnet`.
+- CP437 output: `charset=cp437` sends CP437 bytes, for BBS clients.
+- Config `baud`: output trickles out at modem speed.
+- Config `idle`: `IdleTimeout` thrown after N seconds without input, like a BBS door logging you off.
+- Terminal size fixed (`[80, 25]`, `Config::bbs()`) or dynamic (default): canvas fills the window, `Loop` captures resizing.
+- Mouse: clicks, drags and wheel as keys (`mouse-left:12,5`), `Input::mouse()` to take them apart, `Terminal::mouse()` to switch it at runtime. Every widget takes clicks.
+- Bracketed paste. Text fields type out the paste. Pasted enters do not submit.
+- ANSI-BBS keys (`ESC[V`, `ESC[U`, `ESC[K`) for page up/down and end.
+- Wide characters: CJK and emoji take two cells, accents none. `Text::chars()`, `width()`, `cut()`, `pad()` count cells; boxes, menus and tables stay lined up.
+- Links (OSC 8) and clipboard (OSC 52): `Canvas::text(..., $link)`, `Console::link()`, `Console::copy()`. xterm profile only; BBS clients get plain text.
+- `Chart`: sparklines, bars and column charts in eighths of a cell. UTF-8 only.
+- `Layout`: split the screen into rows and columns (cells, percentages, shares). Widgets get `move()` to follow a resize.
+- `Theme`: colors for many widgets at once, by property or `Class.property`. `Theme::borland()` ready-made, `Theme::of()` saves current colors.
+- `Headless`: run a tick with chosen keys and no terminal, then read the screen. For tests.
+- `Screen::save()` / `restore()`, `invalidate()`, `sync()`.
+- New widgets: `Focus` (tab order, groups, disabled widgets), `Button`, `Dropdown` (and combo box), `DatePicker`, `FilePicker`, `NumberField`, `Slider`, `Tabs`, `Scrollbar`, `SearchList` (fuzzy, best match first).
+- Scrollbars on `Menu`, `Tree`, `Pager` and lists, draggable.
+- `TextArea` undo and redo: ctrl-z or ctrl-/, ctrl-y. A word at a time, 100 steps.
+- Existing widgets get `move()` and `contains()`. `MessageBox` buttons take clicks.
+- Showcase: screens for all of the above, mouse hints on each, Boxes takes clicks, new Newer terminals and Themes screens.

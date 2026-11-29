@@ -9,12 +9,25 @@ namespace Nitzer;
  *   printable characters as themselves ('a', 'A', 'é', '5'), 'space', 'enter', 'tab', 'backspace', 'esc',
  *   'up' 'down' 'left' 'right' 'home' 'end' 'insert' 'delete' 'pageup' 'pagedown', 'f1'..'f12',
  *   with modifier prefixes in this order: 'ctrl-', 'alt-', 'shift-' ('ctrl-c', 'alt-x', 'ctrl-shift-left',
- *   'shift-tab'). Anything unrecognized (mouse reports, unknown sequences) is dropped.
+ *   'shift-tab'). Anything unrecognized (unknown sequences) is dropped.
+ *
+ * With Config mouse on, a click is 'mouse-left:12,5' (or -middle, -right; 0-based column and row, like Canvas),
+ * with the same modifier prefixes ('ctrl-mouse-left:12,5'). Moving with the button held gives a key for each
+ * cell, 'mouse-drag-left:13,5'. Input::mouse() takes them apart. The wheel is plain 'up' / 'down' (and 'left' /
+ * 'right'), so everything that scrolls with the keys scrolls with it.
+ * ponytail: releases are dropped (a release would close "any key" screens); a drag ends at the next press.
+ * A paste (Config paste, on for xterm) is one key: 'paste:' and the text, line breaks as "\n"; Input::paste()
+ * gives the text, Input::typed() the keys that type it. Text fields insert it, so a pasted Enter submits nothing.
+ *
+ * With an idle timeout (Config idle, through Terminal::input()), poll() throws IdleTimeout once that long has
+ * passed without a key; idle() and left() tell you in time to warn.
+ *
  * Needs Terminal::enter() first. Ctrl-C does not arrive as a key: it is a signal (restore needs ext-pcntl).
  */
 final class Input
 {
     private const ESC_WAIT = 0.025; // how long a lone ESC waits to see if it starts a sequence
+    private const PASTE_MAX = 1048576; // a paste longer than this (its end marker lost?) is let go as it is
 
     private const CURSOR = ['A' => 'up', 'B' => 'down', 'C' => 'right', 'D' => 'left', 'H' => 'home', 'F' => 'end'];
     private const SS3 = ['P' => 'f1', 'Q' => 'f2', 'R' => 'f3', 'S' => 'f4'] + self::CURSOR;
@@ -27,18 +40,44 @@ final class Input
     ];
 
     private $in;
+    private $telnet;
     private $buf = '';
+    /** @var float|null seconds without a key before poll() throws IdleTimeout */
+    private $timeout;
+    /** @var float when the last key came (or when listening started) */
+    private $last;
 
-    /** @param resource|null $stream defaults to STDIN */
-    public function __construct($stream = null)
+    /**
+     * On a network connection take Terminal::input(), which reads the terminal's stream with its telnet filter.
+     *
+     * @param resource|null $stream  defaults to STDIN
+     * @param float|null    $timeout seconds without a key before poll() throws IdleTimeout; null = never
+     */
+    public function __construct($stream = null, ?Telnet $telnet = null, ?float $timeout = null)
     {
         $this->in = $stream ?? STDIN;
+        $this->telnet = $telnet;
+        $this->timeout = $timeout;
+        $this->last = microtime(true);
+    }
+
+    /** Seconds since the last key (or since listening started). */
+    public function idle(): float
+    {
+        return microtime(true) - $this->last;
+    }
+
+    /** @return float|null seconds left before the idle timeout (0 when it has passed), null without one */
+    public function left(): ?float
+    {
+        return $this->timeout === null ? null : max(0.0, $this->timeout - $this->idle());
     }
 
     /**
      * Wait up to $timeout seconds (null = until a key arrives) for input.
      *
      * @return string[] keys, possibly empty
+     * @throws IdleTimeout when the idle timeout has passed without a key
      */
     public function poll(?float $timeout = 0.0): array
     {
@@ -48,6 +87,11 @@ final class Input
             $got = $this->fill(self::ESC_WAIT);
             [$more, $this->buf] = self::parse($this->buf, !$got);
             $keys = array_merge($keys, $more);
+        }
+        if ($keys !== []) {
+            $this->last = microtime(true);
+        } elseif ($this->left() === 0.0) {
+            throw new IdleTimeout('No key for ' . $this->timeout . ' seconds');
         }
 
         return $keys;
@@ -61,6 +105,50 @@ final class Input
         }
 
         return preg_match('/^.$/su', $key) === 1 ? $key : null;
+    }
+
+    /**
+     * A mouse key taken apart, or null for any other key.
+     *
+     * @return array{0: string, 1: int, 2: int, 3: string}|null
+     *   [button with its modifier prefixes ('left', 'ctrl-right'), x, y, 'press' or 'drag']
+     */
+    public static function mouse(string $key): ?array
+    {
+        $re = '/^((?:ctrl-)?(?:alt-)?(?:shift-)?)mouse-(drag-)?(left|middle|right):(\d+),(\d+)$/';
+        if (preg_match($re, $key, $m) !== 1) {
+            return null;
+        }
+
+        return [$m[1] . $m[3], (int) $m[4], (int) $m[5], $m[2] === '' ? 'press' : 'drag'];
+    }
+
+    /** The text of a paste key, or null for any other key. */
+    public static function paste(string $key): ?string
+    {
+        return strncmp($key, 'paste:', 6) === 0 ? (string) substr($key, 6) : null;
+    }
+
+    /**
+     * The keys that type pasted text: characters as themselves, tabs as spaces, control characters left out, and
+     * line breaks as 'enter' when $lines (a TextArea), else as spaces (a line never submits itself).
+     *
+     * @return string[]
+     */
+    public static function typed(string $text, bool $lines = false): array
+    {
+        $keys = [];
+        foreach (self::chars($text) as $ch) {
+            if ($ch === "\n") {
+                $keys[] = $lines ? 'enter' : ' ';
+            } elseif ($ch === "\t") {
+                $keys[] = ' ';
+            } elseif (preg_match('/^[\x00-\x1F\x7F]$/', $ch) !== 1) {
+                $keys[] = $ch;
+            }
+        }
+
+        return $keys;
     }
 
     /**
@@ -100,7 +188,7 @@ final class Input
         if ($d === false || $d === '') {
             throw new \RuntimeException('Input closed');
         }
-        $this->buf .= $d;
+        $this->buf .= $this->telnet ? $this->telnet->filter($d) : $d;
 
         return true;
     }
@@ -132,7 +220,8 @@ final class Input
             return [$key === null ? null : 'alt-' . $key, $used + 1];
         }
         if ($c === 0x0d || $c === 0x0a) {
-            return ['enter', 1];
+            // ponytail: CR LF split across two reads is two enters; raw connections send it in one piece
+            return ['enter', $c === 0x0d && $left > 1 && $b[$i + 1] === "\n" ? 2 : 1];
         }
         if ($c === 0x09) {
             return ['tab', 1];
@@ -177,7 +266,29 @@ final class Input
         }
         $len = $j - $i + 1;
         $f = $b[$j];
-        $parts = explode(';', substr($b, $i + 2, $j - $i - 2));
+        $params = substr($b, $i + 2, $j - $i - 2);
+        if (($f === 'M' || $f === 'm') && preg_match('/^<(\d+);(\d+);(\d+)$/', $params, $m) === 1) {
+            return [self::click((int) $m[1], (int) $m[2] - 1, (int) $m[3] - 1, $f === 'm'), $len]; // SGR form
+        }
+        if ($f === 'M' && $params === '') { // the old form: three bytes, each the value + 32
+            if ($n - $j - 1 < 3) {
+                return $final ? [null, $n - $i] : [null, 0];
+            }
+            [$cb, $cx, $cy] = [ord($b[$j + 1]) - 32, ord($b[$j + 2]) - 33, ord($b[$j + 3]) - 33];
+
+            return [self::click($cb, $cx, $cy, ($cb & 3) === 3 && ($cb & 64) === 0), $len + 3];
+        }
+        if ($f === '~' && $params === '200') { // a paste: everything up to ESC[201~ is one key
+            $end = strpos($b, "\e[201~", $j + 1);
+            if ($end === false) {
+                $all = $n - $i > self::PASTE_MAX;
+
+                return $all ? ['paste:' . self::lines(substr($b, $j + 1)), $n - $i] : [null, 0];
+            }
+
+            return ['paste:' . self::lines(substr($b, $j + 1, $end - $j - 1)), $end + 6 - $i];
+        }
+        $parts = explode(';', $params);
         $num = (int) $parts[0];
         $mod = isset($parts[1]) && ctype_digit($parts[1]) ? max(1, (int) $parts[1]) - 1 : 0;
 
@@ -197,5 +308,32 @@ final class Input
         $prefix = ($mod & 4 ? 'ctrl-' : '') . ($mod & 2 ? 'alt-' : '') . ($mod & 1 ? 'shift-' : '');
 
         return [$prefix . $key, $len];
+    }
+
+    /** Line breaks of any kind as "\n". */
+    private static function lines(string $s): string
+    {
+        return str_replace(["\r\n", "\r"], "\n", $s);
+    }
+
+    /** @return string[] */
+    private static function chars(string $s): array
+    {
+        return preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    }
+
+    /** A mouse report as a key: a press, a drag, or the wheel as arrow keys; null for releases and plain moves. */
+    private static function click(int $code, int $x, int $y, bool $release): ?string
+    {
+        $prefix = ($code & 16 ? 'ctrl-' : '') . ($code & 8 ? 'alt-' : '') . ($code & 4 ? 'shift-' : '');
+        if ($code & 64) {
+            return $code & 128 ? null : $prefix . ['up', 'down', 'left', 'right'][$code & 3];
+        }
+        if ($release || $code & 128 || ($code & 3) === 3 || $x < 0 || $y < 0) {
+            return null;
+        }
+        $drag = $code & 32 ? 'drag-' : '';
+
+        return $prefix . 'mouse-' . $drag . ['left', 'middle', 'right'][$code & 3] . ':' . $x . ',' . $y;
     }
 }

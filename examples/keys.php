@@ -1,7 +1,7 @@
 <?php
 
 // Shows the key names Nitzer reports, to check your terminal. q quits.
-//   php examples/keys.php [input=stty|readline] [terminal=ansi|xterm]
+//   php examples/keys.php [input=stty|readline] [terminal=ansi|xterm] [mouse=1]
 declare(strict_types=1);
 
 require __DIR__ . '/../vendor/autoload.php';
@@ -9,7 +9,6 @@ require __DIR__ . '/../vendor/autoload.php';
 use Nitzer\Canvas;
 use Nitzer\Color;
 use Nitzer\Config;
-use Nitzer\Input;
 use Nitzer\Loop;
 use Nitzer\Screen;
 use Nitzer\Terminal;
@@ -19,7 +18,7 @@ $term = new Terminal(new Config($opts));
 $term->enter();
 $screen = new Screen($term);
 $log = [];
-(new Loop($screen, new Input(), 30))->run(function (float $dt, array $keys, Canvas $c) use (&$log) {
+(new Loop($screen, $term->input(), 30))->run(function (float $dt, array $keys, Canvas $c) use (&$log) {
     foreach ($keys as $k) {
         $log[] = $k;
     }

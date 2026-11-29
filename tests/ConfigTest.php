@@ -38,6 +38,20 @@ final class ConfigTest extends TestCase
         $this->assertSame('ansi', $c->terminal());
         $this->assertSame([80, 25], $c->size());
         $this->assertFalse($c->ice());
+        $this->assertNull((new Config(['size' => 'dynamic']))->size());
+        $this->assertNull((new Config())->size());
+    }
+
+    public function testCharsetIsCp437OnlyForAnAnsiClientOnAConnection(): void
+    {
+        $this->assertSame('utf-8', (new Config([], ['TERM' => 'ansi', 'COLORTERM' => '']))->charset());  // a tty
+        $this->assertSame('cp437', (new Config(['input' => 'raw']))->charset());   // a caller, type unknown
+        $this->assertSame('cp437', Config::bbs(['input' => 'telnet'])->charset());
+        $this->assertSame('utf-8', (new Config(['input' => 'raw', 'charset' => 'utf-8']))->charset());
+        $later = (new Config(['input' => 'telnet', 'blink' => 'native']))->withTerminalType('xterm-256color');
+        $this->assertSame(['xterm', 'utf-8', 'native'], [$later->terminal(), $later->charset(), $later->blink()]);
+        $kept = Config::bbs(['input' => 'telnet'])->withTerminalType('xterm');   // terminal was set: it stays ansi
+        $this->assertSame('cp437', $kept->charset());
     }
 
     public function testBadOptionsThrow(): void

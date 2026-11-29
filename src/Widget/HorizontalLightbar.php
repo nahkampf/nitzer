@@ -25,6 +25,8 @@ final class HorizontalLightbar
     public $activeFg;
     /** @var Color|null */
     public $activeBg;
+    /** @var bool show the highlight (turn off when another widget has the focus) */
+    public $active = true;
 
     private $x;
     private $y;
@@ -84,9 +86,25 @@ final class HorizontalLightbar
         return array_sum(array_map([Text::class, 'width'], $this->items)) + $this->gap * (count($this->items) - 1);
     }
 
-    /** @return int|null the activated index */
+    /** @return int|null the activated index (also on a click) */
     public function handle(string $key): ?int
     {
+        $mouse = Input::mouse($key);
+        if ($mouse !== null) {
+            [$button, $x, $y, $action] = $mouse;
+            $at = $this->x;
+            foreach ($this->items as $i => $label) {
+                $w = Text::width($label);
+                if ($button === 'left' && $action === 'press' && $y === $this->y && $x >= $at && $x < $at + $w) {
+                    $this->select($i);
+
+                    return $i;
+                }
+                $at += $w + $this->gap;
+            }
+
+            return null;
+        }
         $n = count($this->items);
         switch ($key) {
             case 'left':
@@ -117,11 +135,27 @@ final class HorizontalLightbar
         return null;
     }
 
+    /**
+     * Put it somewhere else: at x, y. Its size comes from what it shows, so a width and height (from a
+     * Layout rectangle: ->move(...$rect)) are ignored.
+     */
+    public function move(int $x, int $y, ?int $width = null, ?int $height = null): void
+    {
+        $this->x = $x;
+        $this->y = $y;
+    }
+
+    /** Is the cell at x, y part of it (for mouse clicks)? */
+    public function contains(int $x, int $y): bool
+    {
+        return $y === $this->y && $x >= $this->x && $x < $this->x + $this->width();
+    }
+
     public function draw(Canvas $c): void
     {
         $x = $this->x;
         foreach ($this->items as $i => $label) {
-            $on = $i === $this->selected;
+            $on = $this->active && $i === $this->selected;
             $c->text($x, $this->y, $label, $on ? $this->activeFg : $this->fg, $on ? $this->activeBg : $this->bg);
             $x += Text::width($label) + $this->gap;
         }

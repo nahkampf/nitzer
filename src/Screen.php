@@ -41,13 +41,38 @@ final class Screen
     public function restore(Canvas $saved): void
     {
         $this->canvas->clear();
-        for ($y = 0; $y < min($saved->height(), $this->canvas->height()); $y++) {
-            for ($x = 0; $x < min($saved->width(), $this->canvas->width()); $x++) {
-                $this->canvas->put($x, $y, ...$saved->cell($x, $y));
-            }
-        }
+        self::copy($saved, $this->canvas);
         $this->invalidate();
         $this->flush();
+    }
+
+    /**
+     * Follow the terminal's size (Config size 'dynamic'): when it changed, the canvas becomes the new size,
+     * keeping what fits, and the next flush repaints everything. Loop calls this before every tick.
+     *
+     * @return bool true when the size changed
+     */
+    public function sync(): bool
+    {
+        [$w, $h] = $this->term->liveSize();
+        if ($w === $this->canvas->width() && $h === $this->canvas->height()) {
+            return false;
+        }
+        $old = $this->canvas;
+        $this->canvas = new Canvas($w, $h);
+        self::copy($old, $this->canvas);
+        $this->invalidate();
+
+        return true;
+    }
+
+    private static function copy(Canvas $from, Canvas $to): void
+    {
+        for ($y = 0; $y < min($from->height(), $to->height()); $y++) {
+            for ($x = 0; $x < min($from->width(), $to->width()); $x++) {
+                $to->put($x, $y, ...$from->cell($x, $y));
+            }
+        }
     }
 
     /** Force the next flush to repaint everything (after a resize or a stray write). */
@@ -71,8 +96,10 @@ final class Screen
         $w = $this->canvas->width();
         $h = $this->canvas->height();
         $cells = $this->canvas->cells();
+        $wideOk = $this->term->config()->charset() !== 'cp437'; // a CP437 client gets one '?' and a space
         $out = '';
         $style = null;
+        $link = null; // the URL of the link being written, if any
         $cx = $cy = -1;
 
         foreach ($cells as $i => $cell) {
@@ -86,6 +113,23 @@ final class Screen
             }
             $x = $i % $w;
             $y = intdiv($i, $w);
+            // a wide character is sent whole from its left cell; the right one ('') is sent as nothing. Half of
+            // one (the other half drawn over, or cut off at the edge) is a space.
+            if ($cell[0] === '') {
+                $left = $x > 0 ? $cells[$i - 1][0] : ' ';
+                if ($wideOk && $left !== '' && $left !== ' ' && Text::cells($left) === 2) {
+                    $cells[$i] = $cell; // sent with its left half, if that changed
+                    continue;
+                }
+                $cell[0] = ' ';
+                $cells[$i] = $cell;
+            } elseif (
+                strlen($cell[0]) > 1 && Text::cells($cell[0]) === 2
+                && (!$wideOk || $x === $w - 1 || $cells[$i + 1][0] !== '')
+            ) {
+                $cell[0] = $wideOk ? ' ' : '?';
+                $cells[$i] = $cell;
+            }
             // ponytail: != on cell arrays is simple but slowish; intern colors if big effects stutter.
             if ($this->front !== null && $this->front[$i] == $cell) {
                 continue;
@@ -97,13 +141,17 @@ final class Screen
             if ($cx !== $x || $cy !== $y) {
                 $out .= $a->moveTo($x + 1, $y + 1);
             }
+            if (($cell[4] ?? null) !== $link) {
+                $link = $cell[4] ?? null;
+                $out .= $a->linkStart((string) $link);
+            }
             $s = [$cell[1], $cell[2], $cell[3]];
             if ($style === null || $style != $s) {
                 $out .= $a->sgr($cell[1], $cell[2], $cell[3]);
                 $style = $s;
             }
             $out .= $cell[0];
-            $cx = $x + 1;
+            $cx = $x + (strlen($cell[0]) > 1 ? Text::cells($cell[0]) : 1);
             $cy = $y;
             if ($cx >= $w) {
                 $cy = -1; // pending-wrap state differs per terminal: move explicitly next time
@@ -114,7 +162,7 @@ final class Screen
         if ($out === '') {
             return;
         }
-        $out .= $a->reset();
+        $out .= ($link !== null ? $a->linkStart('') : '') . $a->reset();
         if (!$xterm) {
             $out .= $a->moveTo($w, $h); // park the cursor (no hide sequence in the ansi profile)
         }

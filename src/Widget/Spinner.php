@@ -93,6 +93,16 @@ final class Spinner
         return $this->frames[(int) ($this->elapsed / $this->interval) % count($this->frames)];
     }
 
+    /**
+     * Put it somewhere else: at x, y. Its size comes from what it shows, so a width and height (from a
+     * Layout rectangle: ->move(...$rect)) are ignored.
+     */
+    public function move(int $x, int $y, ?int $width = null, ?int $height = null): void
+    {
+        $this->x = $x;
+        $this->y = $y;
+    }
+
     public function draw(Canvas $c): void
     {
         $c->put($this->x, $this->y, $this->frame(), $this->fg, $this->bg);

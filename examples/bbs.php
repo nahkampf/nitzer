@@ -12,7 +12,6 @@ use Nitzer\Canvas;
 use Nitzer\Color;
 use Nitzer\Config;
 use Nitzer\Effect\Typewriter;
-use Nitzer\Input;
 use Nitzer\Loop;
 use Nitzer\Screen;
 use Nitzer\Terminal;
@@ -52,6 +51,7 @@ if (isset($opts['ice'])) {
 $cfg = new Config($opts);
 $term = new Terminal($cfg);
 $term->enter();
+$cfg = $term->config(); // on telnet, the client's terminal type decided the 'auto' options
 $screen = new Screen($term);
 
 $modem = Typewriter::baud("ATDT 555-0199\nCONNECT 2400/ARQ/V42BIS\n\n*** Welcome to NITZER BBS ***\n", 600);
@@ -68,7 +68,7 @@ $name = 'Guest';
 $dialog = null;
 $green = Color::ansi(Color::LIGHT_GREEN);
 
-(new Loop($screen, new Input(), 30))->run(function (float $dt, array $keys, Canvas $c) use (
+(new Loop($screen, $term->input(), 30))->run(function (float $dt, array $keys, Canvas $c) use (
     &$state,
     &$name,
     &$dialog,

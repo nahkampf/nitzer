@@ -2,9 +2,11 @@
 
 // Lightbar menu of everything Nitzer can do so far. Pick a demo; esc or any key (shown at the bottom) goes back.
 //
-//   php examples/showcase.php [colors=16|256|truecolor] [terminal=ansi|xterm] [ice=1] [blink=native]
+//   php examples/showcase.php [colors=16|256|truecolor] [terminal=ansi|xterm] [ice=1] [blink=native] [mouse=0] [baud=2400] [idle=300]
 //
 // Try it a few ways to see the profiles: no options, `terminal=ansi`, `terminal=ansi ice=1`.
+// The mouse is on (the wheel scrolls); F2 on any screen turns it off, so the terminal selects text again.
+// Over telnet (CP437 for BBS clients, the profile from the client's terminal type): php examples/serve.php
 declare(strict_types=1);
 
 require __DIR__ . '/../vendor/autoload.php';
@@ -12,33 +14,47 @@ require __DIR__ . '/../vendor/autoload.php';
 use Nitzer\Ansi;
 use Nitzer\Art;
 use Nitzer\Canvas;
+use Nitzer\Chart;
 use Nitzer\Color;
 use Nitzer\Columns;
 use Nitzer\Config;
+use Nitzer\IdleTimeout;
+use Nitzer\Input;
+use Nitzer\Layout;
 use Nitzer\Console;
 use Nitzer\Effect\FadeIn;
 use Nitzer\Effect\FadeOut;
 use Nitzer\Effect\Pulse;
 use Nitzer\Effect\Shimmer;
 use Nitzer\Effect\Typewriter;
-use Nitzer\Input;
 use Nitzer\Loop;
 use Nitzer\Markup;
 use Nitzer\Screen;
 use Nitzer\Table;
 use Nitzer\Terminal;
 use Nitzer\Text;
+use Nitzer\Theme;
+use Nitzer\Widget\Button;
 use Nitzer\Widget\Choices;
+use Nitzer\Widget\DatePicker;
+use Nitzer\Widget\Dropdown;
+use Nitzer\Widget\FilePicker;
+use Nitzer\Widget\Focus;
 use Nitzer\Widget\HalfStepProgressBar;
 use Nitzer\Widget\HorizontalLightbar;
 use Nitzer\Widget\MaskedField;
 use Nitzer\Widget\Menu;
 use Nitzer\Widget\MenuBar;
 use Nitzer\Widget\MessageBox;
+use Nitzer\Widget\NumberField;
 use Nitzer\Widget\Pager;
 use Nitzer\Widget\ProgressBar;
 use Nitzer\Widget\Prompt;
+use Nitzer\Widget\SearchList;
+use Nitzer\Widget\Scrollbar;
+use Nitzer\Widget\Slider;
 use Nitzer\Widget\Spinner;
+use Nitzer\Widget\Tabs;
 use Nitzer\Widget\TextArea;
 use Nitzer\Widget\Tree;
 
@@ -60,6 +76,32 @@ function frame(Canvas $c, string $title, string $note, string $exit = 'any key: 
     $c->text(9, 0, '· ' . $title, Color::ansi(Color::YELLOW));
     $c->text(2, 1, str_repeat('═', $c->width() - 4), Color::ansi(Color::BLUE));
     $c->text(2, $c->height() - 1, $note . '   [' . $exit . ']', Color::ansi(Color::DARK_GRAY));
+}
+
+/** What the mouse does on this screen, the row above the key help (nothing happens without mouse reports). */
+function mouseHint(Canvas $c, string $hint): void
+{
+    $c->text(2, $c->height() - 2, 'Mouse: ' . $hint, Color::ansi(Color::DARK_GRAY));
+}
+
+/**
+ * For screens that move the focus themselves (not in a Focus): the index of the widget a mouse press landed on.
+ *
+ * @param object[] $widgets anything with contains($x, $y)
+ */
+function clicked(string $key, array $widgets): ?int
+{
+    $at = Input::mouse($key);
+    if ($at === null || $at[3] !== 'press') {
+        return null;
+    }
+    foreach ($widgets as $i => $w) {
+        if ($w->contains($at[1], $at[2])) {
+            return $i;
+        }
+    }
+
+    return null;
 }
 
 function pageSixteen(Canvas $c, Config $cfg): void
@@ -151,6 +193,12 @@ function demoBoxes(): callable
     return function (float $dt, array $keys, Canvas $c) use ($names, $rows, $count, &$v, &$sel): bool {
         $keysOfRows = array_keys($rows);
         foreach ($keys as $k) {
+            $at = Input::mouse($k); // a click on a row picks it; on ◄ or ► it changes the setting too
+            if ($at !== null && $at[0] === 'left' && $at[3] === 'press' && $at[1] >= 3 && $at[1] <= 34
+                && $at[2] >= 5 && $at[2] < 5 + count($rows)) {
+                $sel = $at[2] - 5;
+                $k = $at[1] >= 11 && $at[1] <= 13 ? 'left' : ($at[1] >= 32 ? 'right' : '');
+            }
             $name = $keysOfRows[$sel];
             if ($k === 'esc') {
                 return false;
@@ -190,6 +238,7 @@ function demoBoxes(): callable
         $style = Canvas::styles()[$v['style']];
         previewBox($c, 40, 3, 36, 10, $v, $style, ['Nitzer box styles:', 'single, double, block,', 'solid and Turbo Vision.']);
         previewBox($c, $c->width() - 14, $c->height() - 8, 20, 6, $v, 'clipped', ['drawn off-screen']);
+        $c->text(4, 12, 'Mouse: click a setting, ◄ or ►', Color::ansi(Color::DARK_GRAY), Color::ansi(Color::BLACK));
 
         return true;
     };
@@ -505,14 +554,50 @@ function demoFade(): callable
  * hotkey, and a factory returns the demo's tick (null on the top-level menu = quit). A demo that returns false
  * goes back here; on a submenu esc goes back to the parent.
  */
-function demoMenu(string $title, array $demos, Config $cfg, bool $top): callable
+/** With idle=N: a warning across the top for the last 30 seconds (or third of the time) before logging off. */
+function idleWarning(Input $input, callable $tick): callable
+{
+    return function (float $dt, array $keys, Canvas $c, bool $resized = false) use ($input, $tick) {
+        $result = $tick($dt, $keys, $c, $resized);
+        $left = $input->left();
+        if ($left !== null && $left < min(30, ($left + $input->idle()) / 3)) {
+            $c->text(0, 0, Text::pad(sprintf(' Press a key: logged off in %d seconds.', ceil($left)), $c->width()),
+                Color::ansi(Color::WHITE), Color::ansi(Color::RED));
+        }
+
+        return $result;
+    };
+}
+
+/** F2 on any screen: the mouse on or off (off, the terminal selects text again). */
+function mouseSwitch(Terminal $term, callable $tick): callable
+{
+    return function (float $dt, array $keys, Canvas $c, bool $resized = false) use ($term, $tick) {
+        if (in_array('f2', $keys, true)) {
+            $term->mouse(!$term->mouse());
+            $keys = array_values(array_diff($keys, ['f2']));
+        }
+
+        return $tick($dt, $keys, $c, $resized);
+    };
+}
+
+function demoMenu(string $title, array $demos, Config $cfg, bool $top, ?Terminal $term = null): callable
 {
     $menu = new Menu(4, 4, array_column($demos, 0));
     $child = null;
 
-    return function (float $dt, array $keys, Canvas $c) use ($title, $demos, $cfg, $top, $menu, &$child): bool {
+    return function (float $dt, array $keys, Canvas $c, bool $resized = false) use (
+        $title,
+        $demos,
+        $cfg,
+        $top,
+        $term,
+        $menu,
+        &$child
+    ): bool {
         if ($child !== null) {
-            if ($child($dt, $keys, $c) !== false) {
+            if ($child($dt, $keys, $c, $resized) !== false) {
                 return true;
             }
             $child = null;
@@ -553,6 +638,10 @@ function demoMenu(string $title, array $demos, Config $cfg, bool $top): callable
         }
         if ($top) {
             $gray = Color::ansi(Color::DARK_GRAY);
+            if ($term !== null) {
+                $mouse = $term->mouse() ? 'mouse: on   F2: off, to select text' : 'mouse: off   F2: on';
+                $c->text($dx + 2, $n + 1, $mouse, $gray);
+            }
             $c->text($dx + 2, $n + 2, sprintf('terminal: %s   colors: %s', $cfg->terminal(), NAMES[$cfg->colors()]), $gray);
             $c->text($dx + 2, $n + 3, sprintf(
                 'iCE: %s   blink: %s   size: %dx%d',
@@ -574,6 +663,7 @@ function demoLightbar(): callable
         Menu::heading('Files'), 'File library', 'Upload', 'Download', Menu::separator(),
         'Doors / games', 'Page the sysop', 'Who is online', Menu::separator(['·', ' ']), 'Goodbye',
     ], 7);
+    $menu->scrollbar = new Scrollbar();
     $last = '(nothing yet)';
 
     return function (float $dt, array $keys, Canvas $c) use ($menu, &$last): bool {
@@ -593,6 +683,7 @@ function demoLightbar(): callable
         $c->text(30, 6, 'it scrolls, and the highlight skips the rest.', Color::ansi(Color::LIGHT_GRAY));
         $c->text(30, 7, 'Last chosen:', Color::ansi(Color::LIGHT_GRAY));
         $c->text(43, 7, $last, Color::ansi(Color::YELLOW));
+        mouseHint($c, 'click an item to pick it  wheel: move  click or drag the scrollbar');
 
         return true;
     };
@@ -633,6 +724,7 @@ function demoMenuBar(): callable
             } elseif ($k === 'down') {
                 $focus = ($focus + 1) % count($bars);
             } else {
+                $focus = clicked($k, array_column($bars, 0)) ?? $focus;
                 $r = $bars[$focus][0]->handle($k);
                 if ($r !== null) {
                     $chose[$focus] = $r;
@@ -649,6 +741,7 @@ function demoMenuBar(): callable
             $c->text(0, $y, $i === $focus ? '▶' : ' ', Color::ansi(Color::YELLOW));
             $c->text(2, $y + 1, $caption . '   chose: ' . $chose[$i], Color::ansi(Color::DARK_GRAY));
         }
+        mouseHint($c, 'click a label on any bar to choose it');
 
         return true;
     };
@@ -694,6 +787,7 @@ function demoHLightbar(): callable
             } elseif ($k === 'down') {
                 $focus = ($focus + 1) % count($bars);
             } else {
+                $focus = clicked($k, array_column($bars, 0)) ?? $focus;
                 $r = $bars[$focus][0]->handle($k);
                 if ($r !== null) {
                     $chose[$focus] = $bars[$focus][0]->label($r);
@@ -707,6 +801,7 @@ function demoHLightbar(): callable
             $c->text(2, $y, $i === $focus ? '▶' : ' ', Color::ansi(Color::YELLOW));
             $c->text(4, $y + 1, $caption . '   chose: ' . $chose[$i], Color::ansi(Color::DARK_GRAY));
         }
+        mouseHint($c, 'click a label on any bar to choose it');
 
         return true;
     };
@@ -771,7 +866,8 @@ function demoDropdown(): callable
         $c->fill(0, 3, $w, $h - 4, ' ', Color::ansi(Color::LIGHT_GRAY), Color::ansi(Color::BLUE));
         foreach (['Welcome to the Nitzer text editor.', '', 'Open a menu with the arrow keys or a letter:',
             'File, Edit, View, Options or Help.', '', 'The dropdown slides left to stay on the screen,',
-            'skips separators, and casts a shadow.'] as $i => $line) {
+            'skips separators, and casts a shadow.', '', 'Mouse: click a label to open it, an item to run it,',
+            'anywhere else to close it.'] as $i => $line) {
             $c->text(4, 5 + $i, $line, Color::ansi(Color::LIGHT_GRAY), Color::ansi(Color::BLUE));
         }
         $c->text(4, $h - 3, 'Last command: ' . $last, Color::ansi(Color::YELLOW), Color::ansi(Color::BLUE));
@@ -786,35 +882,590 @@ function demoDropdown(): callable
 function demoPrompt(): callable
 {
     $prompts = [new Prompt(4, 5, 'Handle:  ', 16), new Prompt(4, 7, 'Password:', 12, null, '*')];
-    $field = 0;
+    $form = new Focus($prompts); // tab, up/down and enter move between the two
     $result = '';
 
-    return function (float $dt, array $keys, Canvas $c) use ($prompts, &$field, &$result): bool {
+    return function (float $dt, array $keys, Canvas $c) use ($prompts, $form, &$result): bool {
         foreach ($keys as $k) {
-            if ($k === 'esc' && $prompts[$field]->text() === '') {
+            if ($k === 'esc' && $form->focused()->text() === '') {
                 return false;
             }
-            if ($k === 'tab' || $k === 'down' || $k === 'up') {
-                $field = 1 - $field;
-            } elseif ($prompts[$field]->handle($k)) {
-                if ($field === 0) {
-                    $field = 1;
-                } else {
-                    $result = sprintf(
-                        'Welcome, %s! Your password is: %s',
-                        $prompts[0]->text() ?: 'Guest',
-                        $prompts[1]->text()
-                    );
-                }
+            $event = $form->handle($k);
+            if ($event !== null && $event[0] === $prompts[1]) {
+                $result = sprintf('Welcome, %s! Your password is: %s', $prompts[0]->text() ?: 'Guest', $prompts[1]->text());
             }
         }
         frame($c, 'line input', 'tab: next field  enter: submit  esc: clear', 'esc on an empty field: back');
-        foreach ($prompts as $i => $p) {
-            $p->active = $i === $field;
-            $p->draw($c);
-        }
+        $form->draw($c);
         $c->text(4, 10, $result, Color::ansi(Color::LIGHT_GREEN));
-        $c->text(4, 12, 'Editing: left/right, home/end, backspace/delete, ctrl-a/e/u/k.', Color::ansi(Color::DARK_GRAY));
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $c->text(4, 12, 'Editing: left/right, home/end, backspace/delete, ctrl-a/e/u/k.', $dim);
+        $c->text(4, 14, 'Paste works too (xterm-type terminals): it is typed in as one piece, and a', $dim);
+        $c->text(4, 15, 'line break in it becomes a space, so pasting never submits the field.', $dim);
+        mouseHint($c, 'click a field to focus it and put the cursor there');
+
+        return true;
+    };
+}
+
+/**
+ * A form in a Focus: tab order through all of it, a group (the member fields) disabled as a whole, single
+ * widgets disabled until they make sense, and buttons that report back.
+ */
+function demoForm(): callable
+{
+    $handle = new Prompt(4, 4, 'Handle:    ', 20);
+    $account = new Choices(15, 6, ['Member', 'Guest'], false, ...Choices::ASCII_RADIO);
+    $password = new Prompt(6, 10, 'Password:', 16, null, '*');
+    $birthday = new MaskedField(6, 11, 'Birthday:', MaskedField::DATE);
+    $member = new Focus([$password, $birthday]);
+    $sign = new Choices(15, 14, ['Add a signature'], true);
+    $signature = new TextArea(15, 15, 40, 3);
+    $save = new Button(15, 19, 'Save');
+    $cancel = new Button(25, 19, 'Cancel');
+    $form = new Focus([$handle, $account, $member, $sign, $signature, new Focus([$save, $cancel])]);
+    $result = '';
+
+    return function (float $dt, array $keys, Canvas $c) use (
+        $form,
+        $handle,
+        $account,
+        $member,
+        $birthday,
+        $sign,
+        $signature,
+        $save,
+        $cancel,
+        &$result
+    ): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc') {
+                return false;
+            }
+            $event = $form->handle($k);
+            if ($event !== null && $event[0] === $cancel) {
+                return false;
+            }
+            if ($event !== null && $event[0] === $save) {
+                $result = sprintf(
+                    'Saved: %s, %s%s.',
+                    $handle->text(),
+                    $account->isChecked(0) ? 'member, born ' . ($birthday->value() ?: '?') : 'guest',
+                    $sign->isChecked(0) ? ', with a signature' : ''
+                );
+            }
+            // what can be filled in follows what has been: a disabled widget is skipped and dimmed
+            $form->disable($member, $account->isChecked(1));
+            $form->disable($signature, !$sign->isChecked(0));
+            $form->disable($save, $handle->text() === '');
+        }
+        $form->disable($save, $handle->text() === '');
+        frame($c, 'sign-up form', 'tab/shift-tab: move  up/down: between fields  space: tick, press', 'esc: back');
+        $c->text(4, 6, 'Account:', Color::ansi(Color::LIGHT_GRAY));
+        $gray = Color::ansi(Color::DARK_GRAY);
+        $c->box(4, 9, 40, 4, 'single', $form->isDisabled($member) ? $gray : Color::ansi(Color::CYAN), null, 0, 'members');
+        $c->text(4, 14, 'Signature:', Color::ansi(Color::LIGHT_GRAY));
+        $form->draw($c);
+        $c->text(4, 21, $result, Color::ansi(Color::LIGHT_GREEN));
+        $c->text(48, 3, 'One Focus runs the form:', $gray);
+        $c->text(48, 4, 'tab goes through every', $gray);
+        $c->text(48, 5, 'widget, up/down and enter', $gray);
+        $c->text(48, 6, 'through the text fields.', $gray);
+        $c->text(48, 7, 'Save and Cancel are a', $gray);
+        $c->text(48, 8, 'nested group.', $gray);
+        $c->text(48, 10, 'Guest disables the members', $gray);
+        $c->text(48, 11, 'group, Save waits for a', $gray);
+        $c->text(48, 12, 'handle, the signature for', $gray);
+        $c->text(48, 13, 'its box to be ticked.', $gray);
+        $c->text(4, 22, 'Pasting into a field types it in; only the signature keeps the line breaks.', $gray);
+        mouseHint($c, 'click any field, choice or button: it takes the focus and the click');
+
+        return true;
+    };
+}
+
+/** One form in three themes: the widgets' own colors, Theme::borland(), and a green screen made on the spot. */
+function demoThemes(): callable
+{
+    $pick = new Choices(17, 5, ['Default', 'Borland', 'Green screen'], false, ...Choices::ASCII_RADIO);
+    $pick->set(0);
+    $handle = new Prompt(7, 9, 'Handle: ', 20);
+    $options = new Choices(17, 11, ['Hot keys', 'Expert mode']);
+    $volume = new Slider(17, 14, 20, 0, 10, 5);
+    $areas = new Menu(46, 6, ['Main board', 'Files', 'Doors', 'Mail', 'Who is on']);
+    $ok = new Button(30, 16, 'OK');
+    $cancel = new Button(38, 16, 'Cancel');
+    $widgets = [$pick, $handle, $options, $volume, $areas, $ok, $cancel];
+    $form = new Focus($widgets);
+    $green = Color::ansi(Color::GREEN);
+    $bright = Color::ansi(Color::LIGHT_GREEN);
+    $black = Color::ansi(Color::BLACK);
+    $themes = [
+        Theme::of(...$widgets), // what they have now, to go back to
+        Theme::borland(),
+        new Theme([
+            'fg' => $green, 'bg' => null, 'labelFg' => $green, 'leftFg' => $green, 'rightFg' => $green,
+            'onFg' => $bright, 'offFg' => $green, 'selFg' => $black, 'selBg' => $green, 'focusFg' => $black,
+            'focusBg' => $bright, 'trackFg' => $green, 'knobFg' => $bright, 'thumbFg' => $bright,
+            'borderFg' => $green, 'Prompt.fg' => $black, 'Prompt.bg' => $green,
+        ]),
+    ];
+    $shown = 0;
+
+    return function (float $dt, array $keys, Canvas $c) use ($form, $widgets, $pick, $themes, &$shown): bool {
+        foreach ($keys as $k) {
+            $event = $form->handle($k);
+            if ($k === 'esc' || ($event !== null && $event[0] === $widgets[6])) {
+                return false;
+            }
+        }
+        if ($pick->checked()[0] !== $shown) {
+            $shown = $pick->checked()[0];
+            $themes[$shown]->apply(...$widgets);
+        }
+        $colors = $themes[$shown]->colors();
+        $bg = $colors['bg'] ?? null;
+        $fg = $colors['labelFg'] ?? Color::ansi(Color::LIGHT_GRAY);
+        frame($c, 'themes', 'tab: move  space: pick  enter: press', 'esc: back');
+        $c->fill(4, 3, 60, 16, ' ', $fg, $bg);
+        $c->box(4, 3, 60, 16, 'double', $colors['borderFg'] ?? Color::ansi(Color::CYAN), $bg, 0, ' Settings ');
+        $c->text(7, 5, 'Theme:', $fg, $bg);
+        $c->text(7, 11, 'Options:', $fg, $bg);
+        $c->text(7, 14, 'Volume:', $fg, $bg);
+        $c->text(47, 5, 'Areas:', $fg, $bg);
+        $form->draw($c);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $c->text(4, 20, '$theme = Theme::borland();  // or new Theme([\'Menu.selBg\' => $blue, ...])', $dim);
+        $c->text(4, 21, '$theme->apply($menu, $prompt, $ok);  // Theme::of(...$w) saves what they had', $dim);
+        mouseHint($c, 'click a theme, a field, an area or a button');
+
+        return true;
+    };
+}
+
+/** A dropdown, a long one with a scrollbar, and a combo box, in one Focus. */
+function demoDropdowns(): callable
+{
+    $baud = new Dropdown(18, 4, 10, ['300', '1200', '2400', '9600', '14400', '28800', '33600']);
+    $protocol = new Dropdown(18, 6, 16, ['Xmodem', 'Xmodem-1K', 'Ymodem', 'Ymodem-G', 'Zmodem', 'Kermit',
+        'SEAlink', 'Telink', 'Hydra', 'Janus', 'BiModem', 'Puma'], false, 5);
+    $protocol->select(4);
+    $city = new Dropdown(18, 8, 20, ['Amsterdam', 'Berlin', 'Gothenburg', 'Helsinki', 'Malmö', 'Oslo',
+        'Stockholm', 'Stuttgart', 'Uppsala'], true, 6);
+    $form = new Focus([$baud, $protocol, $city]);
+    $said = 'Pick something.';
+
+    return function (float $dt, array $keys, Canvas $c) use ($form, $baud, $protocol, $city, &$said): bool {
+        foreach ($keys as $k) {
+            $open = $form->focused()->isOpen();
+            if ($k === 'esc' && !$open && !($form->focused() === $city && $city->text() !== '')) {
+                return false; // esc closes a list (or clears the combo box) first
+            }
+            $event = $form->handle($k);
+            if ($event !== null) {
+                $said = sprintf('%s baud, %s, calling %s.', $baud->text(), $protocol->text(), $city->text() ?: '?')
+                    . ($event[0] === $city && $city->selected() === null ? ' (not in the list: typed in)' : '');
+            }
+        }
+        frame($c, 'dropdown and combo box', 'tab: next  enter/space/down: open  enter: pick  esc: close', 'esc: back');
+        $gray = Color::ansi(Color::LIGHT_GRAY);
+        $c->text(4, 4, 'Speed:', $gray);
+        $c->text(4, 6, 'Protocol:', $gray);
+        $c->text(4, 8, 'Call:', $gray);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $c->text(44, 4, 'A dropdown: a letter jumps.', $dim);
+        $c->text(44, 6, '12 items in 5 rows: it scrolls.', $dim);
+        $c->text(44, 8, 'A combo box: type to narrow', $dim);
+        $c->text(44, 9, 'the list, or enter a name that', $dim);
+        $c->text(44, 10, 'is not in it.', $dim);
+        $c->text(4, 18, $said, Color::ansi(Color::LIGHT_GREEN));
+        mouseHint($c, 'click a field to open it, an item to pick it  drag the scrollbar');
+        $form->draw($c); // last: an open list lies over the rest
+
+        return true;
+    };
+}
+
+/** Date pickers: a date() format, and locales (with ext-intl) for the names and the first day of the week. */
+function demoDates(): callable
+{
+    $intl = class_exists(\IntlDateFormatter::class);
+    $pickers = [
+        ['Y-m-d (default)', new DatePicker(4, 5)],
+        ["format 'D j M Y'", new DatePicker(23, 5, null, 'D j M Y')],
+        ['locale de_DE', new DatePicker(42, 5, null, null, 'de_DE')],
+        ['locale en_US', new DatePicker(61, 5, null, null, 'en_US')],
+    ];
+    $form = new Focus(array_column($pickers, 1));
+    $said = 'Enter opens a calendar.';
+
+    return function (float $dt, array $keys, Canvas $c) use ($form, $pickers, $intl, &$said): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc' && !$form->focused()->isOpen()) {
+                return false;
+            }
+            $event = $form->handle($k);
+            if ($event !== null) {
+                $said = 'Picked ' . $event[0]->text() . ': ' . $event[0]->value()->format('l, j F Y') . '.';
+            }
+        }
+        frame($c, 'date picker', 'tab: next  enter: open/pick  arrows: day/week  pgup/pgdn: month', 'esc: back');
+        foreach ($pickers as $i => [$label]) {
+            $c->text(4 + $i * 19, 4, $label, Color::ansi(Color::LIGHT_GRAY));
+        }
+        $c->text(4, 17, $said, Color::ansi(Color::LIGHT_GREEN));
+        $c->text(4, 19, $intl ? 'de_DE starts weeks on Monday, en_US on Sunday: names and all from ext-intl.'
+            : 'Without ext-intl the locales fall back to English names and Monday first.', Color::ansi(Color::DARK_GRAY));
+        mouseHint($c, 'click a field to open it, a day to pick it, < or > for the month');
+        $form->draw($c);
+
+        return true;
+    };
+}
+
+/** A NumberField and two sliders. */
+function demoNumbers(): callable
+{
+    $lines = new NumberField(4, 4, 'Lines per page:', 10, 60, 25);
+    $timeout = new NumberField(4, 6, 'Idle timeout: ', 1, 120, 15, 5);
+    $volume = new Slider(20, 9, 21, 0, 100, 50, 5);
+    $speed = new Slider(20, 11, 21, 300, 33600, 2400, 300);
+    $form = new Focus([$lines, $timeout, $volume, $speed]);
+
+    return function (float $dt, array $keys, Canvas $c) use ($form, $lines, $timeout, $volume, $speed): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc') {
+                return false;
+            }
+            $form->handle($k);
+        }
+        frame($c, 'numbers', 'tab: next  fields: up/down, +/-, digits  sliders: left/right', 'esc: back');
+        $gray = Color::ansi(Color::LIGHT_GRAY);
+        $c->text(4, 9, 'Volume:', Color::ansi(Color::LIGHT_CYAN));
+        $c->text(4, 11, 'Modem speed:', Color::ansi(Color::LIGHT_CYAN));
+        $c->text(43, 9, $volume->value() . '%  ', $gray);
+        $c->text(43, 11, $speed->value() . ' baud  ', $gray);
+        $c->text(4, 14, sprintf('%d lines a page, logged off after %d idle minutes.', $lines->value(), $timeout->value()), $gray);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $c->text(40, 4, '10 to 60, a step at a time.', $dim);
+        $c->text(40, 6, '1 to 120, five at a time.', $dim);
+        $c->text(4, 16, 'Typed digits are kept between min and max when enter or a step takes them.', $dim);
+        mouseHint($c, 'click ▲ or ▼ to step  click or drag along a slider  wheel: up/down');
+        $form->draw($c);
+
+        return true;
+    };
+}
+
+/** Tabs over pages of their own. */
+function demoTabs(): callable
+{
+    $tabs = new Tabs(4, 3, ['Messages', 'Files', 'Doors', 'Settings'], 72);
+    $pages = [
+        ['12 new in General chat', '3 new in ANSI art', '1 private message from the sysop'],
+        ['File areas: Uploads, Utilities, Art packs', 'Newest: tdc22.zip (VileR)'],
+        ['Trade Wars 2002', 'Legend of the Red Dragon', 'Usurper'],
+        ['Screen: 80x25, ansi', 'Editor: full screen', 'Protocol: Zmodem'],
+    ];
+
+    return function (float $dt, array $keys, Canvas $c) use ($tabs, $pages): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc') {
+                return false;
+            }
+            $tabs->handle($k);
+        }
+        frame($c, 'tabs', 'left/right: switch tabs  home/end: first/last', 'esc: back');
+        $tabs->draw($c);
+        foreach ($pages[$tabs->selected()] as $i => $line) {
+            $c->text(6, 6 + $i, $line, Color::ansi(Color::LIGHT_GRAY));
+        }
+        $c->text(6, 12, 'Tabs only draws the tabs and the line; the page under it is yours.', Color::ansi(Color::DARK_GRAY));
+        mouseHint($c, 'click a tab');
+
+        return true;
+    };
+}
+
+/** Browse the examples directory: it can't go above it. */
+function demoFiles(): callable
+{
+    $files = new FilePicker(5, 4, 40, 15, __DIR__);
+    $said = 'Enter opens a directory or picks a file.';
+
+    return function (float $dt, array $keys, Canvas $c) use ($files, &$said): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc') {
+                return false;
+            }
+            if ($k === 'tab') {
+                $files->pattern = $files->pattern === null ? '*.{ans,txt}' : null;
+            } elseif ($files->handle($k)) {
+                $said = sprintf('Picked %s (%d bytes).', basename((string) $files->path()), filesize((string) $files->path()));
+            }
+        }
+        frame($c, 'file picker', 'enter: open/pick  left/backspace: up  a letter: jump  tab: filter', 'esc: back');
+        $c->box(4, 3, 42, 17, 'single', Color::ansi(Color::CYAN));
+        $files->draw($c);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $c->text(49, 4, 'Rooted at examples/: \'..\' and', $dim);
+        $c->text(49, 5, 'symlinks never lead above it.', $dim);
+        $c->text(49, 7, 'Filter: ' . ($files->pattern ?? 'none'), Color::ansi(Color::LIGHT_GRAY));
+        $c->text(4, 21, $said, Color::ansi(Color::LIGHT_GREEN));
+        mouseHint($c, 'click: highlight, again: open or pick  wheel: move  drag the scrollbar');
+
+        return true;
+    };
+}
+
+/** A long list narrowed by typing, fuzzy like fzf. */
+function demoSearch(): callable
+{
+    $bands = ['Front 242', 'A Split-Second', 'Nitzer Ebb', 'DAF', 'Cabaret Voltaire', 'Portion Control', 'Borghesia', 'The Cassandra Complex', 'Front Line Assembly', 'Skinny Puppy', 'SPK', 'The Neon Judgement', 'Liaisons Dangereuses', 'Clock DVA', 'Einstürzende Neubauten', 'Klinik', 'Parade Ground'];
+    $list = new SearchList(4, 4, 36, 16, $bands);
+    $said = 'Type to search, enter to pick.';
+
+    return function (float $dt, array $keys, Canvas $c) use ($list, $bands, &$said): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc' && $list->query() === '') {
+                return false;
+            }
+            $i = $list->handle($k);
+            if ($i !== null) {
+                $said = 'Picked: ' . $bands[$i];
+            }
+        }
+        frame($c, 'search a list', 'type: search  up/down/pgup/pgdn  enter: pick  esc: clear', 'esc on an empty search: back');
+        $c->box(3, 3, 38, 18, 'single', Color::ansi(Color::CYAN), null, 0, 'legends');
+        $list->draw($c);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        foreach (['A bunch of bands. Try:', '', '  skinny  g the text as typed', '  cl      c, then l: closest first',
+            '  fr      Front 242, Frontline assembly', '', 'Where the text is found comes', 'first, then letters in order',
+            '(the closer together, the better).'] as $i => $line) {
+            $c->text(44, 4 + $i, $line, $i === 0 ? Color::ansi(Color::LIGHT_GRAY) : $dim);
+        }
+        $c->text(44, 16, $said, Color::ansi(Color::LIGHT_GREEN));
+        mouseHint($c, 'click an item to pick it  wheel: move  drag the scrollbar');
+
+        return true;
+    };
+}
+
+/** Sparklines, a bar chart and a column chart: block characters, UTF-8 only. */
+function demoCharts(Config $cfg): callable
+{
+    $calls = [12, 18, 9, 22, 31, 27, 40, 35, 19, 24, 44, 38, 29, 33, 50, 46, 21, 17, 26, 39];
+    $load = array_fill(0, 40, 50);
+    $hours = [3, 2, 1, 1, 0, 0, 1, 2, 4, 6, 7, 8, 9, 8, 7, 9, 11, 14, 18, 22, 25, 21, 14, 7];
+    $areas = ['ANSI art' => 412, 'Demoscene' => 288, 'Tracker music' => 167, 'Door games' => 94, 'Utilities' => 53];
+    $wait = 0.0;
+
+    return function (float $dt, array $keys, Canvas $c) use ($cfg, $calls, &$load, $hours, $areas, &$wait): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc') {
+                return false;
+            }
+        }
+        for ($wait += $dt; $wait >= 0.25; $wait -= 0.25) { // a new load reading four times a second
+            $load[] = max(0, min(100, end($load) + mt_rand(-18, 18)));
+            array_shift($load);
+        }
+        frame($c, 'bar charts and sparklines', 'Chart::spark(), bar(), bars() and columns(): strings to draw or print', 'esc: back');
+        $gray = Color::ansi(Color::LIGHT_GRAY);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $c->text(4, 3, 'Callers, the last 20 days', $gray);
+        $c->text(4, 4, Chart::spark($calls), Color::ansi(Color::YELLOW));
+        $c->text(26, 4, sprintf('%d to %d a day', min($calls), max($calls)), $dim);
+        $c->text(44, 3, 'Node load, live', $gray);
+        $c->text(44, 4, Chart::spark($load, 0, 100), Color::ansi(Color::LIGHT_GREEN));
+        $c->text(44, 5, sprintf('now %d%%', end($load)), $dim);
+        $c->text(4, 7, 'Downloads by area', $gray);
+        foreach (Chart::bars($areas, 50) as $i => $line) {
+            $c->text(4, 8 + $i, $line, Color::ansi(Color::LIGHT_CYAN));
+        }
+        $c->text(4, 14, 'Calls by hour of the day', $gray);
+        foreach (Chart::columns($hours, 5, 1) as $i => $line) {
+            $c->text(4, 15 + $i, $line, Color::ansi(Color::LIGHT_MAGENTA));
+        }
+        foreach ([0, 6, 12, 18, 23] as $h) {
+            $c->text(4 + $h * 2, 20, (string) $h, $dim);
+        }
+        $c->text(56, 15, 'Eighths of a cell:', $dim);
+        $c->text(56, 16, 'bars grow 8 steps', $dim);
+        $c->text(56, 17, 'a character.', $dim);
+        $c->text(4, 21, $cfg->charset() === 'cp437'
+            ? 'Charset cp437: CP437 has no eighth blocks, so these come out as ? marks.'
+            : 'UTF-8 only: CP437 has no eighth blocks, so a BBS client would get ? marks.', $dim);
+
+        return true;
+    };
+}
+
+/** OSC 8 links and OSC 52 clipboard: xterm-type terminals only. */
+function demoLinks(Terminal $term, Config $cfg): callable
+{
+    $copy = new Button(4, 12, 'Copy it');
+    $text = 'php examples/serve.php';
+    $said = '';
+
+    return function (float $dt, array $keys, Canvas $c) use ($term, $cfg, $copy, $text, &$said): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc') {
+                return false;
+            }
+            if ($copy->handle($k)) {
+                $term->write($term->ansi()->clipboard($text));
+                $said = 'Sent. Paste somewhere else to see if your terminal took it.';
+            }
+        }
+        frame($c, 'links and clipboard', 'enter or space: copy', 'esc: back');
+        $gray = Color::ansi(Color::LIGHT_GRAY);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $link = Color::ansi(Color::LIGHT_CYAN);
+        $c->text(4, 3, 'Links (OSC 8): click to open (some terminals want ctrl- or cmd-click).', $gray);
+        $c->text(6, 5, 'Nitzer on GitHub', $link, null, Ansi::UNDERLINE, 'https://github.com/nahkampf/nitzer');
+        $c->text(6, 6, 'Nitzer on Packagist', $link, null, Ansi::UNDERLINE, 'https://packagist.org/packages/nahkampf/nitzer');
+        $c->text(4, 7, "\$canvas->text(x, y, 'text', \$fg, \$bg, Ansi::UNDERLINE, 'https://...')", $dim);
+        $c->text(4, 10, 'Clipboard (OSC 52): onto the clipboard of the machine the terminal runs on.', $gray);
+        $c->text(4, 11, $text, Color::ansi(Color::YELLOW));
+        $copy->draw($c);
+        $c->text(16, 12, '$term->write($term->ansi()->clipboard($text))', $dim);
+        $c->text(4, 14, $said, Color::ansi(Color::LIGHT_GREEN));
+        $notes = $cfg->terminal() === 'ansi'
+            ? [['The ansi profile: neither is sent here, so the links are plain text and copy does nothing.',
+                Color::ansi(Color::LIGHT_RED)]]
+            : [['Both work in iTerm2, kitty, WezTerm, Windows Terminal and foot; links in GNOME', $dim],
+                ['Terminal and Konsole too. xterm: the clipboard needs allowWindowOps; tmux needs', $dim],
+                ['set-clipboard on. Terminals don\'t send a return, so a program can\'t tell if it worked.', $dim],
+                ['BBS clients get the plain text.', $dim]];
+        foreach ($notes as $i => [$line, $color]) {
+            $c->text(4, 16 + $i, $line, $color);
+        }
+        mouseHint($c, 'with the mouse on, a link may need Shift-click (F2 turns the mouse off)');
+
+        return true;
+    };
+}
+
+/** CJK, emoji, flags and accents: measured in cells, so boxes, menus and cut text stay lined up. */
+function demoWide(Config $cfg): callable
+{
+    $samples = [
+        ['日本語のテキスト', 'Japanese: 2 cells a character'],
+        ['한국어 텍스트', 'Korean Hangul'],
+        ['ＦＵＬＬＷＩＤＴＨ', 'fullwidth Latin'],
+        ['🙂 👍🏽 🇸🇪', 'emoji, a skin tone, a flag'],
+        ["Ame\u{301}lie", 'e + a separate accent: one cell'],
+        ['Zoë Ångström', 'accents built in: one cell each'],
+    ];
+    $menu = new Menu(6, 15, ['寿司 Sushi', 'ラーメン Ramen', '🍕 Pizza', 'Café crème', 'Smörgåsbord']);
+    $menu->hotkeys = false;
+    $picked = '';
+
+    return function (float $dt, array $keys, Canvas $c) use ($cfg, $samples, $menu, &$picked): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc') {
+                return false;
+            }
+            $r = $menu->handle($k);
+            if ($r !== null) {
+                $picked = 'Picked ' . $menu->label($r) . ': ' . Text::width($menu->label($r)) . ' cells wide.';
+            }
+        }
+        frame($c, 'wide characters', 'up/down/enter: the menu', 'esc: back');
+        $gray = Color::ansi(Color::LIGHT_GRAY);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $c->box(2, 3, 24, count($samples) + 2, 'single', Color::ansi(Color::CYAN), null, 0, '漢字 in a title');
+        foreach ($samples as $i => [$text, $about]) {
+            $c->text(4, 4 + $i, $text, Color::ansi(Color::YELLOW));
+            $c->text(28, 4 + $i, sprintf('%2d cells  %s', Text::width($text), $about), $gray);
+        }
+        $c->text(4, 11, 'Cut to 9 cells:', $gray);
+        $c->text(20, 11, '[' . Text::cut('日本語のテキスト', 9) . ']', Color::ansi(Color::YELLOW));
+        $c->text(33, 11, 'Text::cut() never splits a wide character', $dim);
+        $c->text(4, 12, 'Borders stay straight: Text::width() counts cells, not characters.', $dim);
+        $c->box(4, 14, 22, 7, 'single', Color::ansi(Color::CYAN));
+        $menu->draw($c);
+        $c->text(28, 15, 'Menu labels are measured the same way,', $dim);
+        $c->text(28, 16, 'so the highlight fills the whole row.', $dim);
+        $c->text(28, 18, $picked, Color::ansi(Color::LIGHT_GREEN));
+        $c->text(4, 21, $cfg->charset() === 'cp437'
+            ? 'Charset cp437: CP437 has no wide characters; each shows as ? and a space.'
+            : 'Needs a font that has them; a missing one shows as a box, still 2 cells.', $dim);
+        mouseHint($c, 'click a menu item to pick it');
+
+        return true;
+    };
+}
+
+/** Clicks as keys with coordinates, the wheel as up/down, and a button and a box that react to clicks. */
+function demoMouse(Terminal $term): callable
+{
+    $open = new Button(4, 12, 'Open a box');
+    $box = [20, 13, 40, 9];                                  // x, y, width, height of the box when it is open
+    $close = new Button(36, 19, 'Close');
+    $state = ['key' => '(none yet)', 'at' => null, 'up' => 0, 'down' => 0, 'side' => 0, 'boxed' => false];
+
+    $hit = function (array $at, int $x, int $y, int $w, int $h): bool {
+        return $at[1] >= $x && $at[1] < $x + $w && $at[2] >= $y && $at[2] < $y + $h;
+    };
+
+    return function (float $dt, array $keys, Canvas $c) use ($term, $open, $box, $close, &$state, $hit): bool {
+        foreach ($keys as $k) {
+            $at = Input::mouse($k);
+            $click = $at !== null && $at[0] === 'left' && $at[3] === 'press'; // not a drag across the button
+            if ($at !== null) {
+                $state['key'] = $k;
+                $state['at'] = $at;
+            }
+            if ($k === 'up' || $k === 'down') {
+                $state[$k]++;
+            } elseif ($k === 'left' || $k === 'right') {
+                $state['side']++;
+            }
+            [$bx, $by] = $box;
+            if (!$state['boxed']) {
+                if ($k === 'esc') {
+                    return false;
+                }
+                $state['boxed'] = $open->handle($k);              // enter, space, or a click on it
+            } elseif ($k === 'esc' || $close->handle($k) || ($click && $hit($at, $bx + 2, $by, 3, 1))) {
+                $state['boxed'] = false;                         // the Close button, or [■] in the corner
+            }
+        }
+        frame($c, 'mouse', 'click anywhere  wheel: scroll  enter or a click: the button', 'esc: back');
+        $gray = Color::ansi(Color::LIGHT_GRAY);
+        $dim = Color::ansi(Color::DARK_GRAY);
+        $c->text(4, 3, 'Needs a terminal that reports the mouse (most do today, and SyncTERM).', $dim);
+        $c->text(4, 4, 'If yours doesn\'t, nothing happens here when you click or scroll.', $dim);
+        $red = Color::ansi(Color::LIGHT_RED);
+        if ($term->mouse()) {
+            $c->text(4, 5, 'The mouse is on: F2 turns it off, so the terminal selects text again.', $red);
+            $c->text(4, 6, 'Or hold Shift while you select (iTerm2: Option).', $red);
+        } else {
+            $c->text(4, 5, 'The mouse is off, so nothing reaches this screen: F2 turns it on.', $red);
+        }
+        $c->text(4, 7, 'Last mouse key:', $gray);
+        $c->text(20, 7, $state['key'], Color::ansi(Color::YELLOW));
+        $c->text(4, 8, 'Input::mouse():', $gray);
+        $c->text(20, 8, $state['at'] === null ? '-' : sprintf("['%s', %d, %d, '%s']", ...$state['at']), Color::ansi(Color::YELLOW));
+        $c->text(4, 10, 'Wheel:', $gray);
+        $c->text(20, 10, sprintf("'up' %d   'down' %d   'left'/'right' %d", $state['up'], $state['down'], $state['side']),
+            Color::ansi(Color::YELLOW));
+        $open->active = !$state['boxed'];
+        $open->draw($c);
+        if ($state['boxed']) {
+            [$bx, $by, $bw, $bh] = $box;
+            $c->shadow($bx + 2, $by + 1, $bw, $bh);
+            $c->fill($bx, $by, $bw, $bh, ' ', null, Color::ansi(Color::BLUE));
+            $c->box($bx, $by, $bw, $bh, 'turbo', Color::ansi(Color::WHITE), Color::ansi(Color::BLUE), 0, 'a box');
+            $c->text($bx + 3, $by + 2, 'Click [■] in the corner or Close.', Color::ansi(Color::LIGHT_CYAN), Color::ansi(Color::BLUE));
+            $c->text($bx + 3, $by + 3, 'Enter, space or esc close it too.', Color::ansi(Color::LIGHT_CYAN), Color::ansi(Color::BLUE));
+            $close->draw($c);
+        }
+        if ($state['at'] !== null) {                          // a marker where the last click was
+            $c->put($state['at'][1], $state['at'][2], '×', Color::ansi(Color::LIGHT_RED));
+        }
 
         return true;
     };
@@ -861,6 +1512,8 @@ function demoMasked(): callable
             if ($k === 'esc' && $field->value() === '') {
                 return false;
             }
+            $focus = clicked($k, array_column($fields, 3)) ?? $focus;
+            $field = $fields[$focus][3];
             if ($k === 'tab' || $k === 'down' || $k === 'up') {
                 $focus = ($focus + ($k === 'up' ? $n - 1 : 1)) % $n;
             } elseif ($field->handle($k)) {
@@ -885,6 +1538,7 @@ function demoMasked(): callable
             $c->text(42, 5 + $i * 2, $about, Color::ansi(Color::DARK_GRAY));
         }
         $c->text(4, 17, $said, Color::ansi(Color::LIGHT_GREEN));
+        mouseHint($c, 'click a field to move to it');
 
         return true;
     };
@@ -915,6 +1569,7 @@ function demoAllowed(): callable
     return function (float $dt, array $keys, Canvas $c) use ($fields, &$focus, &$said): bool {
         $n = count($fields);
         foreach ($keys as $k) {
+            $focus = clicked($k, array_column($fields, 1)) ?? $focus;
             [$label, $field] = $fields[$focus];
             $text = $field instanceof Prompt ? $field->text() : $field->value();
             if ($k === 'esc' && $text === '') {
@@ -938,6 +1593,7 @@ function demoAllowed(): callable
             $c->text(40, $field->area()[1], $about, Color::ansi(Color::DARK_GRAY));
         }
         $c->text(4, 21, $said, Color::ansi(Color::LIGHT_GREEN));
+        mouseHint($c, 'click a field to move to it');
 
         return true;
     };
@@ -1205,6 +1861,126 @@ function demoMarkup(Terminal $term): callable
  * Screen::save() keeps a copy of the frame, Screen::restore() puts it back and resends all of it: a "saved
  * screen" that works on any terminal. Only key presses draw here, so what is on screen stays until restored.
  */
+/** What Config size [80, 25] gives: an 80x25 layout, whatever the window does (drawn on its own canvas). */
+function demoFixedSize(): callable
+{
+    $fixed = new Canvas(80, 25);
+
+    return function (float $dt, array $keys, Canvas $c) use ($fixed): bool {
+        if ($keys !== []) {
+            return false;
+        }
+        $c->fill(0, 0, $c->width(), $c->height(), '░', Color::ansi(Color::DARK_GRAY)); // outside the layout
+        frame($fixed, 'fixed size', 'resize the window: the layout stays 80x25');
+        $fixed->box(10, 6, 60, 11, 'double', Color::ansi(Color::LIGHT_CYAN));
+        $gray = Color::ansi(Color::LIGHT_GRAY);
+        $fixed->text(14, 8, "new Config(['size' => [80, 25]])   or   Config::bbs()", Color::ansi(Color::YELLOW));
+        $fixed->text(14, 10, 'Nitzer never looks at the window: the canvas is always', $gray);
+        $fixed->text(14, 11, '80x25. A bigger window leaves the rest unused (░ here);', $gray);
+        $fixed->text(14, 12, 'a smaller one cuts the layout off. The right choice for', $gray);
+        $fixed->text(14, 13, 'BBS doors and ANSI art that is made for 80x25.', $gray);
+        $fixed->text(14, 15, sprintf('window now: %dx%d   layout: 80x25', $c->width(), $c->height()), $gray);
+        for ($y = 0; $y < 25; $y++) {
+            for ($x = 0; $x < 80; $x++) {
+                $c->put($x, $y, ...$fixed->cell($x, $y)); // clipped to the window
+            }
+        }
+
+        return true;
+    };
+}
+
+/** Config size 'dynamic': the canvas follows the window, and the tick lays out again when $resized says so. */
+/** A screen split by Layout; on a resize the same widgets move() to the new rectangles, keeping their state. */
+function demoLayout(Config $cfg): callable
+{
+    $menu = new Menu(0, 0, ['General chat', 'ANSI art', 'Demoscene', 'Modems', 'Trading post', 'Sysop corner',
+        'Fidonet', 'Retro games', 'Music', 'Hardware', 'Programming', 'Amiga', 'Atari', 'C64', 'PC', 'Off topic'], 1);
+    $menu->hotkeys = false;
+    $menu->scrollbar = new Scrollbar();
+    $tree = new Tree(0, 0, 1, 1, ['Uploads' => ['demo.zip', 'tune.mod', 'logo.ans'], 'Utilities' => ['pkzip.exe',
+        'arj.exe'], 'Art packs' => ['acid-96.zip', 'ice-9603.zip', 'blocktronics.zip'], 'readme.txt'], true);
+    $tree->scrollbar = new Scrollbar();
+    $search = new Prompt(0, 0, 'Search:', 1, 40);
+    $form = new Focus([$menu, $tree, $search]);
+    $rects = null;
+
+    return function (float $dt, array $keys, Canvas $c, bool $resized = false) use (
+        $cfg,
+        $menu,
+        $tree,
+        $search,
+        $form,
+        &$rects
+    ): bool {
+        foreach ($keys as $k) {
+            if ($k === 'esc') {
+                return false;
+            }
+            $form->handle($k);
+        }
+        if ($resized || $rects === null) { // lay out once, and again after every resize
+            [, $body] = Layout::rows([0, 0, $c->width(), $c->height()], [2, '*', 2]);
+            [$left, $right] = Layout::cols($body, ['30%', '*'], 1);
+            [$files, $bottom] = Layout::rows($right, ['*', 3]);
+            $rects = [$left, $files, $bottom];
+            $menu->move(...Layout::inset($left));
+            $tree->move(...Layout::inset($files));
+            $search->move(...Layout::inset($bottom));
+        }
+        frame($c, 'layout', 'tab: next  resize the window: the same widgets move', 'esc: back');
+        $titles = ['message areas', 'files', 'search'];
+        foreach ($rects as $i => [$x, $y, $w, $h]) {
+            $c->box($x, $y, $w, $h, 'single', Color::ansi(Color::CYAN), null, 0, $titles[$i]);
+        }
+        $form->draw($c);
+        mouseHint($c, 'click a pane to focus it  wheel: move  drag a scrollbar');
+        $note = sprintf('%dx%d%s', $c->width(), $c->height(), $cfg->size() !== null ? ' (fixed: run without size=)' : '');
+        $c->text($c->width() - Text::width($note) - 2, 0, $note, Color::ansi(Color::DARK_GRAY));
+
+        return true;
+    };
+}
+
+function demoDynamicSize(Config $cfg): callable
+{
+    $resizes = 0;
+    $box = [0, 0, 0, 0];
+
+    return function (float $dt, array $keys, Canvas $c, bool $resized = false) use ($cfg, &$resizes, &$box): bool {
+        if ($keys !== []) {
+            return false;
+        }
+        if ($resized || $box === [0, 0, 0, 0]) { // place things once, and again after every resize
+            $resizes += $resized ? 1 : 0;
+            $w = min(64, $c->width() - 4);
+            $box = [intdiv($c->width() - $w, 2), max(2, intdiv($c->height() - 12, 2)), $w, 12];
+        }
+        frame($c, 'dynamic size', 'resize the window: everything is placed again');
+        $c->box(0, 2, $c->width(), $c->height() - 3, 'single', Color::ansi(Color::DARK_GRAY)); // the whole canvas
+        [$x, $y, $w, $h] = $box;
+        $c->box($x, $y, $w, $h, 'double', Color::ansi(Color::LIGHT_GREEN));
+        $gray = Color::ansi(Color::LIGHT_GRAY);
+        $lines = [
+            ["new Config(['size' => 'dynamic'])   (the default)", Color::ansi(Color::YELLOW)],
+            ['', $gray],
+            ['The canvas follows the window: SIGWINCH on a tty, NAWS on', $gray],
+            ['telnet. Loop hands the tick $resized = true once, and this', $gray],
+            ['screen centers its box again from the canvas size.', $gray],
+            ['', $gray],
+            [sprintf('window: %dx%d   resizes seen: %d', $c->width(), $c->height(), $resizes), Color::ansi(Color::WHITE)],
+        ];
+        if ($cfg->size() !== null) {
+            $lines[] = ['(started with a fixed size: run without size= to try it)', Color::ansi(Color::LIGHT_RED)];
+        }
+        foreach ($lines as $i => [$text, $fg]) {
+            $c->text($x + intdiv($w - Text::width($text), 2), $y + 2 + $i, $text, $fg);
+        }
+
+        return true;
+    };
+}
+
 function demoSaveRestore(Screen $screen): callable
 {
     $saved = null;
@@ -1265,6 +2041,7 @@ function demoTree(): callable
         'Log off',
     ];
     $tree = new Tree(4, 4, 34, 15, $areas);
+    $tree->scrollbar = new Scrollbar(); // shows its thumb once the open branches take more than 15 rows
     $static = new Tree(44, 4, 34, 15, ['Nitzer' => ['src' => ['Widget' => ['Tree.php', 'Menu.php'], 'Ansi.php',
         'Canvas.php'], 'examples' => ['showcase.php'], 'README.md']], true);
     $static->active = false; // never handed a key: a static tree, fully open
@@ -1289,6 +2066,7 @@ function demoTree(): callable
         $static->draw($c);
         $c->text(4, 20, 'At: ' . implode(' / ', $tree->selected()), Color::ansi(Color::LIGHT_GRAY));
         $c->text(4, 21, $said, Color::ansi(Color::LIGHT_GREEN));
+        mouseHint($c, 'click ▸ or ▾: open/close  a row, then again: pick  drag the scrollbar');
 
         return true;
     };
@@ -1307,6 +2085,8 @@ function demoTextArea(): callable
             if ($k === 'esc') {
                 return false;
             }
+            $hit = clicked($k, [$area, $options]);
+            $editing = $hit === null ? $editing : $hit === 0;
             if ($k === 'tab') {
                 $editing = !$editing;
             } elseif ($editing && $area->handle($k)) {
@@ -1329,6 +2109,12 @@ function demoTextArea(): callable
         $c->text(4, 13, 'Options', Color::ansi(Color::LIGHT_CYAN));
         $options->draw($c);
         $c->text(4, 17, $saved, Color::ansi(Color::LIGHT_GREEN));
+        $c->text(4, 19, 'Paste works (xterm-type terminals): typed at the cursor, line breaks and all.',
+            Color::ansi(Color::DARK_GRAY));
+        $c->text(4, 20, 'Undo: ctrl-/ (a word at a time), redo: ctrl-y. Over telnet ctrl-z undoes too;',
+            Color::ansi(Color::DARK_GRAY));
+        $c->text(4, 21, 'in a local terminal ctrl-z would suspend the process.', Color::ansi(Color::DARK_GRAY));
+        mouseHint($c, 'click in the text to put the cursor there, or on an option to tick it');
 
         return true;
     };
@@ -1360,6 +2146,7 @@ function demoChoices(bool $multiple): callable
             if ($k === 'esc') {
                 return false;
             }
+            $focus = clicked($k, array_column($groups, 1)) ?? $focus;
             if ($k === 'tab' || $k === 'right' || $k === 'left') {
                 $focus = ($focus + ($k === 'left' ? 2 : 1)) % 3;
             } else {
@@ -1377,6 +2164,7 @@ function demoChoices(bool $multiple): callable
             return $items[$i];
         }, $groups[$focus][1]->checked());
         $c->text(4, 11, 'On: ' . ($on === [] ? '(none)' : implode(', ', $on)), Color::ansi(Color::LIGHT_GREEN));
+        mouseHint($c, 'click an item in any group to ' . ($multiple ? 'toggle' : 'pick') . ' it');
 
         return true;
     };
@@ -1491,9 +2279,10 @@ function demoText(string $file): callable
         $x = $full ? 0 : intdiv($c->width() - $w, 2);
         $y = $full ? 0 : 3;
         if ($pager === null) {
-            $canvas = Art::fit($bytes, $w)->canvas();
+            $canvas = Art::fit($bytes, $w - 1)->canvas(); // the last column is the scrollbar's
             $lines = $canvas->height();
             $pager = new Pager($canvas, $x, $y, $full ? null : $w, $full ? null : $h);
+            $pager->scrollbar = new Scrollbar();
         }
         if ($full) {
             $c->clear();
@@ -1501,11 +2290,24 @@ function demoText(string $file): callable
             $note = sprintf('row %d/%d  up/down  pageup/pagedown  home/end  f: full screen', $pager->top() + 1, $lines);
             frame($c, 'text file', $note, 'esc: back');
             $c->box($x - 1, $y - 1, $w + 2, $h + 2, 'single', Color::ansi(Color::DARK_GRAY));
+            $c->text($x - 1, $y + $h + 2, 'Mouse: the wheel scrolls; click or drag the scrollbar to jump.', Color::ansi(Color::DARK_GRAY));
+            $c->text($x - 1, $y + $h + 3, '(Only if your terminal reports the mouse.)', Color::ansi(Color::DARK_GRAY));
         }
         $pager->draw($c);
 
         return true;
     };
+}
+
+/** The art centered; with a column to spare (a window wider than the art) a scrollbar right of it. */
+function artPager(Art $art, Canvas $c, int $h): Pager
+{
+    $w = $art->canvas()->width();
+    $bar = $c->width() > $w ? 1 : 0;
+    $pager = new Pager($art->canvas(), max(0, intdiv($c->width() - $w - $bar, 2)), 2, $w + $bar, $h);
+    $pager->scrollbar = $bar ? new Scrollbar() : null;
+
+    return $pager;
 }
 
 function demoArt(string $file): callable
@@ -1518,7 +2320,7 @@ function demoArt(string $file): callable
     return function (float $dt, array $keys, Canvas $c) use ($bytes, &$ice, &$art, &$pager): bool {
         $h = $c->height() - 3;
         if ($pager === null) {
-            $pager = new Pager($art->canvas(), max(0, intdiv($c->width() - $art->canvas()->width(), 2)), 2, 80, $h);
+            $pager = artPager($art, $c, $h);
         }
         foreach ($keys as $k) {
             if ($k === 'esc') {
@@ -1528,12 +2330,13 @@ function demoArt(string $file): callable
                 $ice = !$ice;
                 $top = $pager->top();
                 $art = Art::parse($bytes, null, $ice);
-                $pager = new Pager($art->canvas(), max(0, intdiv($c->width() - $art->canvas()->width(), 2)), 2, 80, $h);
+                $pager = artPager($art, $c, $h);
                 $pager->scrollTo($top);
             }
             $pager->handle($k);
         }
-        frame($c, 'ANSI art', 'up/down  pageup/pagedown  home/end  i: iCE on/off', 'esc: back');
+        $mouse = $pager->scrollbar ? 'mouse: wheel, drag the bar' : 'mouse: the wheel';  // a bar only when wider than the art
+        frame($c, 'ANSI art', 'arrows  pgup/pgdn  home/end  i: iCE  ' . $mouse, 'esc: back');
         $pager->draw($c);
         $s = $art->sauce();
         $c->text(
@@ -1574,8 +2377,9 @@ function demoWindows(): callable
             }
         }
         frame($c, 'message boxes', '1, 2, 3: open a dialog  left/right/tab/enter, or a first letter', 'esc: back');
-        $c->fill(0, 2, $c->width(), $c->height() - 3, '░', Color::ansi(Color::BLUE), Color::ansi(Color::BLACK));
+        $c->fill(0, 2, $c->width(), $c->height() - 4, '░', Color::ansi(Color::BLUE), Color::ansi(Color::BLACK));
         $c->text(4, 3, $said, Color::ansi(Color::YELLOW), Color::ansi(Color::BLACK));
+        mouseHint($c, 'click a button in the dialog');
         if ($box !== null) {
             $box->draw($c);
         }
@@ -1588,9 +2392,11 @@ parse_str(implode('&', array_slice($argv, 1)), $opts);
 if (isset($opts['ice'])) {
     $opts['ice'] = $opts['ice'] === '1';
 }
+$opts['mouse'] = ($opts['mouse'] ?? '1') === '1'; // on unless mouse=0: the wheel scrolls every menu here
 $cfg = new Config($opts);
 $term = new Terminal($cfg);
 $term->enter();
+$cfg = $term->config(); // on telnet, what the client said it is decided the 'auto' options
 $screen = new Screen($term);
 
 // label (distinct first letters: they are the menu hotkeys), description, factory (null = quit)
@@ -1631,8 +2437,24 @@ $menus = [
         . 'Takes a color, a background, an active color and an active background.', 'demoHLightbar'],
     ['Tree view', 'A multidimensional array as a tree: open and close branches, pick a leaf. Or drawn static, '
         . 'every branch open.', 'demoTree'],
+    ['Search a list', 'A long list with a search line: typing narrows it, fuzzy like fzf, best matches first.',
+        'demoSearch'],
 ];
 $inputs = [
+    ['Sign-up form', 'Fields, choices and buttons in one Focus: tab moves through all of them, groups and single widgets '
+        . 'can be disabled (skipped and dimmed), and buttons report back.', 'demoForm'],
+    ['Dropdown and combo box', 'Pick from a list that opens under the field; the combo box narrows it as you '
+        . 'type, or takes a value of its own. Long lists scroll, with a scrollbar.', 'demoDropdowns'],
+    ['Pick a date', 'A month calendar that opens under the field: a date() format, or a locale for the names, '
+        . 'the first day of the week and the date format.', 'demoDates'],
+    ['Numbers', 'A number field that steps with the arrows or takes typed digits, and sliders.', 'demoNumbers'],
+    ['Tabs', 'A row of tabs over pages you draw yourself.', 'demoTabs'],
+    ['Browse files', 'Directories and files, filtered by a pattern, and never above the directory it is rooted in.',
+        'demoFiles'],
+    ['Wheel and clicks', 'The mouse: a click is a key with its column and row, the wheel is up and down, and a button '
+        . 'and a box answer clicks.', function () use ($term) {
+            return demoMouse($term);
+        }],
     ['Line input', 'One line with editing keys, a blinking cursor and a masked password field.', 'demoPrompt'],
     ['Formatted fields', 'Fields with a mask: they take only what fits and add the punctuation themselves. Phone, '
         . 'date, time, IP address, card number, or a mask of your own.', 'demoMasked'],
@@ -1661,11 +2483,22 @@ $colors = [
             return demoPage(function (Canvas $c) use ($cfg) {
                 pageDeep($c, $cfg);
             });
-    }],
+    }],    ['Themes', 'One set of colors for many widgets: Theme::borland(), one of your own, and back to the '
+        . 'widgets\' own colors.', 'demoThemes'],
 ];
 $redraw = [
     ['Plasma', 'Plasma and a bouncing window through Screen::flush(), which only sends changed cells.',
         'demoMotion'],
+    ['Fixed size', 'Config size [80, 25]: the layout stays 80x25 whatever the window does, like a BBS door.',
+        'demoFixedSize'],
+    ['Dynamic size', 'Config size \'dynamic\' (the default): the canvas follows the window, and the screen lays '
+        . 'itself out again when the tick gets $resized.', function () use ($cfg) {
+            return demoDynamicSize($cfg);
+        }],
+    ['Layout', 'Layout::rows() and cols() split the screen; after a resize the same widgets move() to the new '
+        . 'places, keeping their state.', function () use ($cfg) {
+            return demoLayout($cfg);
+        }],
     ['Save/restore screen', 'Screen::save() keeps a copy of the frame and Screen::restore() resends it: a '
         . 'saved screen on any terminal, BBS ones too.', function () use ($screen) {
             return demoSaveRestore($screen);
@@ -1676,6 +2509,10 @@ $grids = [
         . 'headings, borders, columns and rows.', 'demoTables'],
     ['Columns', 'A list laid out in as many columns as fit (or as many as you say), filled down then across; '
         . 'or rows of cells lined up.', 'demoColumns'],
+    ['Bar charts and sparklines', 'Sparklines, bar charts and column charts in eighths of a cell, as strings to '
+        . 'draw or print. UTF-8 only.', function () use ($cfg) {
+            return demoCharts($cfg);
+        }],
 ];
 $progress = [
     ['Progress bar (simple)', 'Width, value and max; the track and the fill each take a foreground, a background '
@@ -1689,9 +2526,19 @@ $progress = [
                 'value, max, trackFg, trackBg, fillFg, fillBg)']);
         }],
 ];
+$newer = [
+    ['Emoji and CJK', 'Wide characters (CJK, emoji, flags) and accents, measured in cells: boxes, menus and '
+        . 'cut text stay lined up.', function () use ($cfg) {
+            return demoWide($cfg);
+    }],
+    ['Hyperlinks and clipboard', 'Clickable links and copying to the clipboard (OSC 8 and 52), where the terminal '
+        . 'does them.', function () use ($term, $cfg) {
+            return demoLinks($term, $cfg);
+        }],
+];
 $demos = [
     [Menu::heading('Basics')],
-    ['Colors', 'The 16 ANSI colors, and xterm-256 and truecolor, each shown with what the profile allows.',
+    ['Colors', 'The 16 ANSI colors, xterm-256 and truecolor, each shown with what the profile allows, and themes.',
         function () use ($cfg, $colors) {
             return demoMenu('colors', $colors, $cfg, false);
         }],
@@ -1701,7 +2548,12 @@ $demos = [
                 pageAttrs($c, $cfg);
             });
     }],
-    ['Input', 'Fields to fill in: line input, multiline text, checkboxes and radio buttons.',
+    ['Newer terminals', 'What xterm-type terminals add: wide characters (CJK, emoji), clickable links and '
+        . 'copying to the clipboard.', function () use ($cfg, $newer) {
+            return demoMenu('newer terminals', $newer, $cfg, false);
+    }],
+    ['Input', 'Fields to fill in: forms, line input, dropdowns, dates, numbers, tabs, files, multiline text, '
+        . 'checkboxes and radio buttons.',
         function () use ($cfg, $inputs) {
             return demoMenu('input', $inputs, $cfg, false);
         }],
@@ -1710,13 +2562,14 @@ $demos = [
         . 'corners, locate, DEC and SCO save/restore, hide and show.', function () use ($term, $screen) {
             return demoCursor($term, $screen);
     }],
-    ['Menus', 'Menu bars, menus that fold out into submenus, and lightbars, vertical and horizontal.',
+    ['Menus', 'Menu bars, menus that fold out into submenus, lightbars, vertical and horizontal, and a list '
+        . 'to search.',
         function () use ($cfg, $menus) {
             return demoMenu('menus', $menus, $cfg, false);
         }],
     ['Boxes', 'Five border styles, including block characters and Borland Turbo Vision, with live controls for '
         . 'border, box, text and shadow colors.', 'demoBoxes'],
-    ['Grids', 'Tables with headings, borders, wrapping and colors, and plain columns like ls.',
+    ['Grids', 'Tables with headings, borders, wrapping and colors, plain columns like ls, and charts.',
         function () use ($cfg, $grids) {
             return demoMenu('grids', $grids, $cfg, false);
         }],
@@ -1725,11 +2578,13 @@ $demos = [
             return demoMenu('progress bars', $progress, $cfg, false);
     }],
     ['Windows', 'Message boxes with drop shadows and buttons.', 'demoWindows'],
-    ['Viewer', 'Loads ANSI art (CP437 bytes, SAUCE record, iCE colors) or any text file and scrolls it.',
+    ['Viewer', 'Loads ANSI art (CP437 bytes, SAUCE record, iCE colors) or any text file and scrolls it: with the '
+        . 'keys, or the mouse wheel and the scrollbar where the terminal reports the mouse.',
         function () use ($cfg, $viewer) {
             return demoMenu('viewer', $viewer, $cfg, false);
         }],
-    ['Redraw', 'Screen::flush(), which only sends changed cells, and saving and restoring a whole screen.',
+    ['Redraw', 'Screen::flush(), which only sends changed cells, fixed and dynamic sizes, layouts, and saving and '
+        . 'restoring a whole screen.',
         function () use ($cfg, $redraw) {
             return demoMenu('redraw', $redraw, $cfg, false);
         }],
@@ -1740,11 +2595,16 @@ $demos = [
         }],
     ['Spinners', 'Waiting indicators: one cell looping through its characters. ASCIISpin, Block, Flip and '
         . 'Star2 in ascii, Dots, Arc and ArcQuadrants in utf-8, each with colors and an interval.', 'demoSpinners'],
-    [Menu::separator()],
     ['Quit', 'Restore the terminal and leave.', null],
 ];
 
-$loop = new Loop($screen, new Input(), 30);
-$loop->run(demoIntro());
-$loop->run(demoMenu('showcase', $demos, $cfg, true));
-$term->leave();
+$input = $term->input();
+$loop = new Loop($screen, $input, 30);
+try {
+    $loop->run(idleWarning($input, demoIntro()));
+    $loop->run(idleWarning($input, mouseSwitch($term, demoMenu('showcase', $demos, $cfg, true, $term))));
+    $term->leave();
+} catch (IdleTimeout $e) { // idle=N and no key for N seconds: what a BBS door does
+    $term->leave();
+    echo "\nLogged off: no key for " . $cfg->idle() . " seconds.\n";
+}

@@ -90,7 +90,8 @@ final class Typewriter
             $k = $step - $i; // how many steps ago the cursor left this character
             $j = intdiv($k - 1, $this->shinyWidth) + 1; // which chain color: shinyWidth characters per color
             $color = $this->shiny !== null && $k >= 1 && $j <= $trail ? $this->shiny[$j] : $fg;
-            $c->put($x + $col++, $y + $row, $ch, $color, $bg, $attrs);
+            $c->text($x + $col, $y + $row, $ch, $color, $bg, $attrs); // two cells for a wide one
+            $col += Text::cells($ch);
         }
         if ($this->cursor && $this->shiny !== null) {
             $c->put($x + $col, $y + $row, '█', $this->shiny[0], $bg);

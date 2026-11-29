@@ -6,6 +6,7 @@ namespace Nitzer\Widget;
 
 use Nitzer\Canvas;
 use Nitzer\Color;
+use Nitzer\Input;
 use Nitzer\Text;
 
 /**
@@ -21,6 +22,11 @@ use Nitzer\Text;
  * returns true). Branches start closed unless $open is true. It scrolls when there are more rows than $height.
  *
  * The guide lines and the open/closed markers are public (UTF8 by default, ASCII below), and so are the colors.
+ * Give it a Scrollbar and it takes the last column.
+ *
+ * Mouse (Config mouse): a click focuses a row; a click on the focused row toggles a branch or picks a leaf
+ * (handle() returns true), and a click on a branch's marker toggles it at once. A press on the scrollbar, and
+ * dragging, moves through the rows.
  *
  * A static tree, fully open: on a Canvas, new Tree(..., true) with $active = false and no handle() calls; as
  * text, Tree::lines($items) (Console::tree() prints it).
@@ -47,10 +53,14 @@ final class Tree
     public $focusBg;
     /** @var bool show the highlight (turn off when another widget has the focus) */
     public $active = true;
+    /** @var Scrollbar|null */
+    public $scrollbar;
 
     private $x;
     private $y;
+    /** @var int */
     private $width;
+    /** @var int */
     private $height;
     /** @var array[] [title, children (null for a leaf), its key in the array] */
     private $nodes;
@@ -59,6 +69,8 @@ final class Tree
     /** @var string the focused row's path key */
     private $focus = '';
     private $top = 0;
+    /** @var bool a press on the scrollbar: drags move through the rows until the next press */
+    private $dragging = false;
 
     /** @param array $items see the class comment */
     public function __construct(int $x, int $y, int $width, int $height, array $items, bool $open = false)
@@ -115,6 +127,10 @@ final class Tree
     /** @return bool true when enter picked a leaf */
     public function handle(string $key): bool
     {
+        $mouse = Input::mouse($key);
+        if ($mouse !== null) {
+            return $this->click(...$mouse);
+        }
         $rows = $this->rows();
         $i = $this->index($rows);
         $row = $rows[$i];
@@ -162,6 +178,56 @@ final class Tree
         }, $tree->rows());
     }
 
+    /**
+     * Put it somewhere else (a Layout rectangle: ->move(...$rect)): x, y, width and height; null keeps them.
+     */
+    public function move(int $x, int $y, ?int $width = null, ?int $height = null): void
+    {
+        $this->x = $x;
+        $this->y = $y;
+        $this->width = max(1, $width ?? $this->width);
+        $this->height = max(1, $height ?? $this->height);
+    }
+
+    /** Is the cell at x, y part of it (for mouse clicks)? */
+    public function contains(int $x, int $y): bool
+    {
+        return $x >= $this->x && $x < $this->x + $this->width && $y >= $this->y && $y < $this->y + $this->height;
+    }
+
+    private function click(string $button, int $x, int $y, string $action): bool
+    {
+        if ($button !== 'left') {
+            return false;
+        }
+        $rows = $this->rows();
+        if ($action === 'press') {
+            $bar = $this->scrollbar !== null && $x === $this->x + $this->width - 1;
+            $this->dragging = $bar && $this->contains($x, $y);
+        }
+        if ($this->dragging) {
+            $at = max(0, min(1, ($y - $this->y) / max(1, $this->height - 1)));
+            $this->focus = $rows[(int) round($at * (count($rows) - 1))]['key'];
+
+            return false;
+        }
+        $row = $rows[$this->top + $y - $this->y] ?? null;
+        if ($action !== 'press' || $row === null || !$this->contains($x, $y)) {
+            return false;
+        }
+        $from = $this->x + Text::width($this->guide($row));
+        $marker = $row['branch'] && $x >= $from && $x < $from + Text::width($this->guides[4]);
+        $again = $row['key'] === $this->focus;
+        $this->focus = $row['key'];
+        if ($row['branch'] && ($again || $marker)) {
+            $this->toggle($row['key']);
+
+            return false;
+        }
+
+        return $again && !$row['branch'];
+    }
+
     public function draw(Canvas $c): void
     {
         $rows = $this->rows();
@@ -169,13 +235,17 @@ final class Tree
         $this->top = max(min($this->top, $i), $i - $this->height + 1, 0);
         $this->top = min($this->top, max(0, count($rows) - $this->height));
         $c->fill($this->x, $this->y, $this->width, $this->height, ' ', null, $this->bg);
+        $width = $this->width - ($this->scrollbar ? 1 : 0);
+        if ($this->scrollbar) {
+            $this->scrollbar->draw($c, $this->x + $width, $this->y, $this->height, count($rows), $this->top);
+        }
         foreach (array_slice($rows, $this->top, $this->height) as $n => $row) {
             $y = $this->y + $n;
             $guide = $this->guide($row);
-            $c->text($this->x, $y, self::cut($guide, $this->width), $this->guideFg, $this->bg);
+            $c->text($this->x, $y, self::cut($guide, $width), $this->guideFg, $this->bg);
             $title = $this->label($row);
             $focused = $this->active && $row['key'] === $this->focus;
-            $room = $this->width - Text::width($guide);
+            $room = $width - Text::width($guide);
             if ($room > 0) {
                 $c->text(
                     $this->x + Text::width($guide),
@@ -301,6 +371,6 @@ final class Tree
 
     private static function cut(string $s, int $width): string
     {
-        return implode('', array_slice(Text::chars($s), 0, max(0, $width)));
+        return Text::cut($s, $width);
     }
 }

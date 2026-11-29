@@ -126,7 +126,7 @@ final class ProgressBar
         $label = $this->label === '' ? '' : ' ' . $this->label;
         if ($maxWidth !== null) {
             $room = max(0, $maxWidth - ($bar + 2 + 1 + 4));
-            $label = implode('', array_slice(Text::chars($label), 0, $room));
+            $label = Text::cut($label, $room);
         }
         $paint = function (string $text, ?Color $fg) use ($ansi): string {
             return $ansi === null || $fg === null || $text === '' ? $text : $ansi->wrap($text, $fg);

@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace Nitzer;
 
 /**
- * A grid of cells. A cell is [string $char, ?Color $fg, ?Color $bg, int $attrs]; null color = terminal default.
+ * A grid of cells. A cell is [string $char, ?Color $fg, ?Color $bg, int $attrs], and a fifth element, the URL,
+ * in a link (see text()); null color = terminal default.
  * Everything is clipped to the grid, so effects can draw off-screen without checks.
+ *
+ * A wide character (CJK, emoji: Text::cells() is 2) takes two cells: itself, then a cell holding '' that Screen
+ * skips. text() does that; put() puts one character in one cell, whatever its width.
  */
 final class Canvas
 {
@@ -65,17 +69,40 @@ final class Canvas
         return $this->cells;
     }
 
-    public function put(int $x, int $y, string $char, ?Color $fg = null, ?Color $bg = null, int $attrs = 0): void
-    {
+    public function put(
+        int $x,
+        int $y,
+        string $char,
+        ?Color $fg = null,
+        ?Color $bg = null,
+        int $attrs = 0,
+        ?string $link = null
+    ): void {
         if ($x >= 0 && $y >= 0 && $x < $this->width && $y < $this->height) {
-            $this->cells[$y * $this->width + $x] = [$char, $fg, $bg, $attrs];
+            $this->cells[$y * $this->width + $x] = $link === null ? [$char, $fg, $bg, $attrs]
+                : [$char, $fg, $bg, $attrs, $link];
         }
     }
 
-    public function text(int $x, int $y, string $s, ?Color $fg = null, ?Color $bg = null, int $attrs = 0): void
-    {
-        foreach (Text::chars($s) as $i => $ch) {
-            $this->put($x + $i, $y, $ch, $fg, $bg, $attrs);
+    /**
+     * Text from x, y. With $link it is a clickable link to that URL (OSC 8) where the terminal does links (the
+     * xterm profile); elsewhere plain text. Underline it (Ansi::UNDERLINE) so it looks like one.
+     */
+    public function text(
+        int $x,
+        int $y,
+        string $s,
+        ?Color $fg = null,
+        ?Color $bg = null,
+        int $attrs = 0,
+        ?string $link = null
+    ): void {
+        foreach (Text::chars($s) as $ch) {
+            $this->put($x, $y, $ch, $fg, $bg, $attrs, $link);
+            if (Text::cells($ch) === 2) {
+                $this->put(++$x, $y, '', $fg, $bg, $attrs, $link); // its right half
+            }
+            $x++;
         }
     }
 
@@ -145,7 +172,7 @@ final class Canvas
         $label = $title === '' ? '' : ' ' . $title . ' ';
         $room = $w - 4; // keep clear of the corners
         if (Text::width($label) > $room) {
-            $label = implode('', array_slice(Text::chars($label), 0, max(0, $room - 1))) . ' ';
+            $label = Text::cut($label, max(0, $room - 1)) . ' ';
         }
         if ($style === 'turbo' && $w >= Text::width($label) + 14) {
             $this->text($x + 2, $y, '[■]', $fg, $bg, $attrs);

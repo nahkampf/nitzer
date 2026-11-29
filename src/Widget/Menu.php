@@ -20,6 +20,12 @@ use Nitzer\Text;
  * It takes the characters to repeat (default ─). A heading, Menu::heading('Files'), is skipped the same way
  * but is text, drawn once in its own color. Both keep their place in the indexes: handle() above returns
  * 0, 1, 3 or 5.
+ *
+ * Set $hotkeys to false for a list rather than a menu: a letter then moves to the next item starting with it,
+ * and only enter picks. Give it a Scrollbar and it is drawn in an extra column on the right.
+ *
+ * Mouse (Config mouse): a click picks an item (in a list: the first click highlights, the second picks); the
+ * wheel moves like up/down; a press on the scrollbar, and dragging, moves through the list.
  */
 final class Menu
 {
@@ -35,20 +41,31 @@ final class Menu
     public $separatorFg;
     /** @var Color|null the headings */
     public $headingFg;
+    /** @var bool show the highlight (turn off when another widget has the focus) */
+    public $active = true;
+    /** @var bool a letter picks the first item starting with it; false: moves to the next one, enter picks */
+    public $hotkeys = true;
+    /** @var Scrollbar|null drawn in a column right of the items */
+    public $scrollbar;
 
     private $x;
     private $y;
     private $items;
+    /** @var int */
     private $width;
+    /** @var int */
     private $height;
     private $selected = 0;
     private $top = 0;
+    /** @var bool a press on the scrollbar: drags move through the list until the next press */
+    private $dragging = false;
 
     /**
      * @param array<int, string|array> $items labels, separators (see separator()) and headings (heading())
      * @param int|null $height visible rows (scrolls if fewer than items); default all
+     * @param int|null $width  cells, the space either side included (longer labels are cut); default the widest
      */
-    public function __construct(int $x, int $y, array $items, ?int $height = null)
+    public function __construct(int $x, int $y, array $items, ?int $height = null, ?int $width = null)
     {
         $this->items = array_map(function ($item) {
             if (!is_array($item)) {
@@ -66,7 +83,7 @@ final class Menu
         $this->y = $y;
         $this->height = max(1, min($height ?? count($items), count($items)));
         $texts = array_merge($labels, array_column(array_filter($this->items, 'is_array'), 'heading'));
-        $this->width = 2 + max(array_map([Text::class, 'width'], $texts));
+        $this->width = $width === null ? 2 + max(array_map([Text::class, 'width'], $texts)) : max(2, $width);
         $this->selected = (int) key($labels); // the first label
         $this->fg = Color::ansi(Color::LIGHT_GRAY);
         $this->separatorFg = Color::ansi(Color::DARK_GRAY);
@@ -103,11 +120,12 @@ final class Menu
         return isset($this->items[$index]['heading']);
     }
 
-    /** Cells wide, as drawn: the widest label plus a space on each side. */
+    /** Cells wide, as drawn: the widest label plus a space on each side (and the scrollbar). */
     public function width(): int
     {
-        return $this->width;
+        return $this->width + ($this->scrollbar ? 1 : 0);
     }
+
 
     public function selected(): int
     {
@@ -153,6 +171,10 @@ final class Menu
     /** @return int|null the activated index */
     public function handle(string $key): ?int
     {
+        $mouse = Input::mouse($key);
+        if ($mouse !== null) {
+            return $this->click(...$mouse);
+        }
         $last = count($this->items) - 1;
         switch ($key) {
             case 'up':
@@ -178,17 +200,67 @@ final class Menu
                 return $this->selected;
             default:
                 $ch = Input::char($key);
-                foreach ($this->items as $i => $label) {
-                    $first = is_string($label) ? (Text::chars($label)[0] ?? '') : '';
-                    if ($ch !== null && $first !== '' && strtolower($first) === strtolower($ch)) {
+                $n = count($this->items);
+                $from = $this->hotkeys ? 0 : $this->selected + 1; // a list: the next match, round the end
+                for ($k = 0; $ch !== null && $k < $n; $k++) {
+                    $i = ($from + $k) % $n;
+                    $first = is_string($this->items[$i]) ? (Text::chars($this->items[$i])[0] ?? '') : '';
+                    if ($first !== '' && strtolower($first) === strtolower($ch)) {
                         $this->select($i);
 
-                        return $i;
+                        return $this->hotkeys ? $i : null;
                     }
                 }
         }
 
         return null;
+    }
+
+    /**
+     * Put it somewhere else (a Layout rectangle: ->move(...$rect)): x, y, the width (the scrollbar's column
+     * included) and the rows shown; null keeps them. Longer labels are cut.
+     */
+    public function move(int $x, int $y, ?int $width = null, ?int $height = null): void
+    {
+        $this->x = $x;
+        $this->y = $y;
+        $this->width = $width === null ? $this->width : max(2, $width - ($this->scrollbar ? 1 : 0));
+        $this->height = $height === null ? $this->height : max(1, min($height, count($this->items)));
+        $this->select($this->selected); // keep it in view
+    }
+
+    /** Is the cell at x, y part of it (for mouse clicks)? */
+    public function contains(int $x, int $y): bool
+    {
+        return $x >= $this->x && $x < $this->x + $this->width() && $y >= $this->y && $y < $this->y + $this->height;
+    }
+
+    /**
+     * A click picks the item under it (in a list, $hotkeys false: highlights it, and a second click picks it).
+     * A press on the scrollbar, then dragging, moves through the list.
+     */
+    private function click(string $button, int $x, int $y, string $action): ?int
+    {
+        if ($button !== 'left') {
+            return null;
+        }
+        if ($action === 'press') {
+            $this->dragging = $this->scrollbar !== null && $x === $this->x + $this->width && $this->contains($x, $y);
+        }
+        if ($this->dragging) {
+            $n = count($this->items);
+            $this->select((int) round(max(0, min(1, ($y - $this->y) / max(1, $this->height - 1))) * ($n - 1)));
+
+            return null;
+        }
+        $i = $this->top + $y - $this->y;
+        if ($action !== 'press' || !$this->contains($x, $y) || !is_string($this->items[$i] ?? null)) {
+            return null;
+        }
+        $again = $i === $this->selected;
+        $this->select($i);
+
+        return $this->hotkeys || $again ? $i : null;
     }
 
     public function draw(Canvas $c): void
@@ -209,14 +281,19 @@ final class Menu
                 $c->text($this->x, $this->y + $row, $line, $this->separatorFg, $this->bg);
                 continue;
             }
-            $on = $i === $this->selected;
+            $on = $this->active && $i === $this->selected;
+            $label = Text::cut($item, $this->width - 2);
             $c->text(
                 $this->x,
                 $this->y + $row,
-                ' ' . Text::pad($item, $this->width - 1),
+                ' ' . Text::pad($label, $this->width - 1),
                 $on ? $this->selFg : $this->fg,
                 $on ? $this->selBg : $this->bg
             );
+        }
+        if ($this->scrollbar) {
+            $bar = $this->scrollbar;
+            $bar->draw($c, $this->x + $this->width, $this->y, $this->height, count($this->items), $this->top);
         }
     }
 }

@@ -151,6 +151,14 @@ final class MaskedField
     /** @return bool true on Enter when the field is complete */
     public function handle(string $key): bool
     {
+        $paste = Input::paste($key);
+        if ($paste !== null) {
+            foreach (Input::typed($paste) as $k) {
+                $this->handle($k);
+            }
+
+            return false;
+        }
         if ($key === 'enter') {
             return $this->complete();
         }
@@ -194,6 +202,24 @@ final class MaskedField
     public function area(): array
     {
         return [$this->x + Text::width($this->label) + 1, $this->y, count($this->tokens), 1];
+    }
+
+    /**
+     * Put it somewhere else: at x, y. Its size comes from what it shows, so a width and height (from a
+     * Layout rectangle: ->move(...$rect)) are ignored.
+     */
+    public function move(int $x, int $y, ?int $width = null, ?int $height = null): void
+    {
+        $this->x = $x;
+        $this->y = $y;
+    }
+
+    /** Is the cell at x, y part of it, label included (for mouse clicks, so a Focus can give it the focus)? */
+    public function contains(int $x, int $y): bool
+    {
+        [$fx, , $w] = $this->area();
+
+        return $y === $this->y && $x >= $this->x && $x < $fx + $w;
     }
 
     public function draw(Canvas $c): void

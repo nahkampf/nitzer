@@ -6,6 +6,7 @@ namespace Nitzer\Widget;
 
 use Nitzer\Canvas;
 use Nitzer\Color;
+use Nitzer\Input;
 use Nitzer\Text;
 
 /**
@@ -125,6 +126,15 @@ final class Choices
     /** @return bool true when an item was turned on or off */
     public function handle(string $key): bool
     {
+        $mouse = Input::mouse($key);
+        if ($mouse !== null) {
+            [$button, $x, $y, $action] = $mouse;
+            if ($button !== 'left' || $action !== 'press' || !$this->contains($x, $y)) {
+                return false;
+            }
+            $this->focus = $y - $this->y;
+            $key = 'space'; // a click toggles the row, like space
+        }
         $n = count($this->items);
         if ($key === 'up' || $key === 'down') {
             $this->focus = ($this->focus + ($key === 'up' ? $n - 1 : 1)) % $n;
@@ -136,6 +146,25 @@ final class Choices
         }
 
         return false;
+    }
+
+    /**
+     * Put it somewhere else: at x, y. Its size comes from what it shows, so a width and height (from a
+     * Layout rectangle: ->move(...$rect)) are ignored.
+     */
+    public function move(int $x, int $y, ?int $width = null, ?int $height = null): void
+    {
+        $this->x = $x;
+        $this->y = $y;
+    }
+
+    /** Is the cell at x, y part of it (for mouse clicks: a click on a row toggles it)? */
+    public function contains(int $x, int $y): bool
+    {
+        $i = $y - $this->y;
+        $box = Text::width($this->left . $this->right) + max(Text::width($this->on), Text::width($this->off));
+
+        return isset($this->items[$i]) && $x >= $this->x && $x <= $this->x + $box + Text::width($this->items[$i]);
     }
 
     public function draw(Canvas $c): void

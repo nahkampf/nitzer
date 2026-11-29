@@ -23,6 +23,9 @@ use Nitzer\Text;
  *   open:   up/down/home/end move in the dropdown, Enter activates, left/right switch dropdown,
  *           a letter activates the entry starting with it, Esc closes (see isOpen())
  *
+ * Mouse (Config mouse): a click on a label opens its dropdown (or activates a plain label; a second click
+ * closes it), a click on an entry activates it, a click anywhere else closes the dropdown.
+ *
  * The bar draws only its labels, so put your own background behind it for a full-width bar. The dropdown is
  * drawn last (call draw() after the rest of the screen) and slides left to stay on the canvas.
  * ponytail: one level of submenus, no scrolling; a bar wider than the canvas is clipped.
@@ -67,6 +70,8 @@ final class MenuBar
     private $selected = 0;
     private $open = false;
     private $sub = 0;
+    /** @var int[]|null [x, y, w, h] of the open dropdown as last drawn */
+    private $drop;
 
     /**
      * @param array<int|string, mixed> $items 'Label' for a plain entry, or 'Label' => ['entry', '-', ...]
@@ -136,7 +141,67 @@ final class MenuBar
     /** @return string|null the activated entry: 'Help' or 'File/Open' */
     public function handle(string $key): ?string
     {
+        $mouse = Input::mouse($key);
+        if ($mouse !== null) {
+            return $this->click(...$mouse);
+        }
         return $this->open ? $this->handleOpen($key) : $this->handleClosed($key);
+    }
+
+    /**
+     * Put it somewhere else: at x, y. Its size comes from what it shows, so a width and height (from a
+     * Layout rectangle: ->move(...$rect)) are ignored.
+     */
+    public function move(int $x, int $y, ?int $width = null, ?int $height = null): void
+    {
+        $this->x = $x;
+        $this->y = $y;
+    }
+
+    /** Is the cell at x, y part of it: a label, or the open dropdown (for mouse clicks)? */
+    public function contains(int $x, int $y): bool
+    {
+        if ($this->drop !== null) {
+            [$dx, $dy, $dw, $dh] = $this->drop;
+            if ($x >= $dx && $x < $dx + $dw && $y >= $dy && $y < $dy + $dh) {
+                return true;
+            }
+        }
+        $w = $this->gap * (count($this->labels) - 1);
+        foreach ($this->labels as $label) {
+            $w += Text::width($label) + 2;
+        }
+
+        return $y === $this->y && $x >= $this->x && $x < $this->x + $w;
+    }
+
+    private function click(string $button, int $x, int $y, string $action): ?string
+    {
+        if ($button !== 'left' || $action !== 'press') {
+            return null;
+        }
+        if ($this->open && $this->drop !== null) {
+            [$dx, $dy, $dw, $dh] = $this->drop;
+            $i = $y - $dy - 1;
+            if ($x > $dx && $x < $dx + $dw - 1 && $i >= 0 && $i < $dh - 2) {
+                return $this->subs[$this->selected][$i] === '-' ? null : $this->finish($i);
+            }
+        }
+        $at = $this->x;
+        foreach ($this->labels as $i => $label) {
+            $w = Text::width($label) + 2;
+            if ($y === $this->y && $x >= $at && $x < $at + $w) {
+                $again = $this->open && $this->selected === $i;
+                $this->open = false;
+                $this->selected = $i;
+
+                return $again ? null : $this->activate();
+            }
+            $at += $w + $this->gap;
+        }
+        $this->open = false; // a click somewhere else
+
+        return null;
     }
 
     public function draw(Canvas $c): void
@@ -151,6 +216,7 @@ final class MenuBar
             }
             $x += Text::width($label) + 2 + $this->gap;
         }
+        $this->drop = null;
         if ($this->open) {
             $this->drawDropdown($c, $dropX);
         }
@@ -272,6 +338,7 @@ final class MenuBar
         $h = count($entries) + 2;
         $x = max(0, min($x, $c->width() - $w - ($this->shadow ? 2 : 0))); // stay on the canvas
         $y = $this->y + 1;
+        $this->drop = [$x, $y, $w, $h];
         if ($this->shadow) {
             $c->shadow($x + 2, $y + 1, $w, $h, $this->shadowFg, $this->shadowBg);
         }

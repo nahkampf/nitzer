@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nitzer\Tests;
 
+use Nitzer\IdleTimeout;
 use Nitzer\Input;
 use PHPUnit\Framework\TestCase;
 
@@ -15,6 +16,54 @@ final class InputTest extends TestCase
             [['a', 'Z', 'space', 'enter', 'tab', 'backspace', 'ctrl-c', 'é', '€'], ''],
             Input::parse("aZ \r\t\x7f\x03é€")
         );
+    }
+
+    public function testMouseClicksInBothFormsAndTheWheelAsArrows(): void
+    {
+        $this->assertSame([[
+            'mouse-left:12,5',          // SGR press at column 13, row 6 (1-based)
+            'ctrl-mouse-right:0,0',
+            'up', 'down', 'shift-down', // the wheel
+            'mouse-left:11,4',          // the old form: three bytes, + 32
+            'up',
+        ], ''], Input::parse("\e[<0;13;6M\e[<0;13;6m\e[<18;1;1M\e[<64;5;5M\e[<65;5;5M\e[<69;1;1M"
+            . "\e[M ,%\e[M#,%\e[M`!!"));          // the SGR release and the old-form release (3) are dropped
+        // a drag (SGR, then the old form); a move without a button is dropped
+        $this->assertSame(
+            [['mouse-drag-left:2,2', 'mouse-drag-left:3,2'], ''],
+            Input::parse("\e[<32;3;3M\e[<35;3;3M\e[M@$#")
+        );
+        $this->assertSame([[], "\e[M ,"], Input::parse("\e[M ,"));          // waits for its third byte
+        $this->assertSame(['ctrl-left', 0, 0, 'press'], Input::mouse('ctrl-mouse-left:0,0'));
+        $this->assertSame(['middle', 79, 24, 'press'], Input::mouse('mouse-middle:79,24'));
+        $this->assertSame(['left', 3, 2, 'drag'], Input::mouse('mouse-drag-left:3,2'));
+        $this->assertNull(Input::mouse('left'));
+        $this->assertNull(Input::char('mouse-left:1,2'));
+    }
+
+    public function testIdleTimeoutThrowsAfterThatLongWithoutAKey(): void
+    {
+        [$in, $user] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP) ?: [null, null];
+        $this->assertNotNull($in);
+        $input = new Input($in, null, 0.3);
+        $this->assertSame([], $input->poll(0.15));
+        fwrite($user, 'a');
+        $this->assertSame(['a'], $input->poll(0.15));           // a key: the clock starts again
+        $this->assertSame([], $input->poll(0.15));
+        $this->assertGreaterThan(0.0, (float) $input->left());  // 0.3 since the key has not passed yet
+        $this->assertNull((new Input($in))->left());            // no timeout: never
+        $this->expectException(IdleTimeout::class);
+        $input->poll(0.3);
+    }
+
+    public function testAPasteIsOneKey(): void
+    {
+        $this->assertSame([['a', "paste:one\ntwo\nthree", 'b'], ''], Input::parse("a\e[200~one\r\ntwo\rthree\e[201~b"));
+        $this->assertSame([[], "\e[200~half"], Input::parse("\e[200~half", true)); // waits for the end marker
+        $this->assertSame("x\ny", Input::paste("paste:x\ny"));
+        $this->assertNull(Input::paste('p'));
+        $this->assertSame(['a', ' ', 'b', ' ', 'c'], Input::typed("a\nb\tc\x07"));
+        $this->assertSame(['a', 'enter', 'b'], Input::typed("a\nb", true));
     }
 
     public function testCursorAndFunctionKeys(): void
@@ -54,7 +103,7 @@ final class InputTest extends TestCase
 
     public function testUnknownSequencesAreDropped(): void
     {
-        $this->assertSame([['a', 'b'], ''], Input::parse("a\e[<0;10;5Mb\e[99~\xFF"));
+        $this->assertSame([['a', 'b'], ''], Input::parse("a\e[?1;2cb\e[99~\xFF"));
     }
 
     public function testPollReadsAStream(): void

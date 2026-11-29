@@ -17,7 +17,6 @@ use Nitzer\Art;
 use Nitzer\Canvas;
 use Nitzer\Color;
 use Nitzer\Config;
-use Nitzer\Input;
 use Nitzer\Loop;
 use Nitzer\Screen;
 use Nitzer\Terminal;
@@ -58,7 +57,7 @@ $term->enter();
 $screen = new Screen($term);
 $pager = null;
 $window = $cols !== null || $rows !== null;
-(new Loop($screen, new Input(), 30))->run(function (float $dt, array $keys, Canvas $c) use ($art, $cols, $rows, $window, &$pager) {
+(new Loop($screen, $term->input(), 30))->run(function (float $dt, array $keys, Canvas $c) use ($art, $cols, $rows, $window, &$pager) {
     if ($pager === null) {
         // full screen: no status line, the file gets every cell. A window is centered, with the status line under it.
         $w = min($cols ?? $c->width(), $c->width());
