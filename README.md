@@ -541,6 +541,11 @@ is clipped to the grid, so nothing needs bounds checks.
 | `shadow(x, y, w, h, ?Color $fg, ?Color $bg)` | recolor what's underneath, dark gray on black by default; draw at `x + 2, y + 1`, then the box over it |
 | `clear()`, `cell(x, y)`, `cells()`, `width()`, `height()` | |
 
+On the xterm profile each flush is sent as synchronized output (DEC mode 2026): the terminal holds the frame
+until it is complete and then draws it in one go, so animations don't tear. Terminals without it (xterm, GNOME
+Terminal) ignore it. It is left out on the ansi profile, and with a `baud` rate, where the frame is meant to be
+seen arriving.
+
 `Screen` also has:
 
 - `invalidate()`: the next flush repaints everything (after a stray write)

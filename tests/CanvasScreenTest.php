@@ -25,7 +25,7 @@ final class CanvasScreenTest extends TestCase
         return [new Screen($term), $mem];
     }
 
-    /** @param resource $mem */
+    /** @param resource $mem what was sent, without the synchronized output around a frame (see the test for it) */
     private function drain($mem): string
     {
         rewind($mem);
@@ -33,7 +33,30 @@ final class CanvasScreenTest extends TestCase
         ftruncate($mem, 0);
         rewind($mem);
 
-        return $s;
+        return (string) preg_replace('/^\e\[\?2026h(.*)\e\[\?2026l$/s', '$1', $s);
+    }
+
+    public function testAFrameIsSentAsSynchronizedOutputOnXtermOnly(): void
+    {
+        [$screen, $mem] = $this->screen('xterm', 2, 1);
+        $screen->flush();
+        rewind($mem);
+        $this->assertSame("\e[?2026h\e[1;1H\e[0m  \e[0m\e[?2026l", stream_get_contents($mem));
+        $this->drain($mem);
+        $screen->flush();
+        $this->assertSame('', $this->drain($mem));                    // nothing changed: nothing at all
+
+        [$bbs, $mem] = $this->screen('ansi', 2, 1);
+        $bbs->flush();
+        rewind($mem);
+        $this->assertStringNotContainsString('2026', (string) stream_get_contents($mem));
+
+        $mem = fopen('php://memory', 'w+');
+        $this->assertNotFalse($mem);
+        $cfg = new Config(['terminal' => 'xterm', 'size' => [2, 1], 'baud' => 1000000]);
+        (new Screen(new Terminal($cfg, $mem)))->flush();               // at a baud rate: seen arriving
+        rewind($mem);
+        $this->assertStringNotContainsString('2026', (string) stream_get_contents($mem));
     }
 
     public function testWideCharactersTakeTwoCellsAndAreSentWhole(): void

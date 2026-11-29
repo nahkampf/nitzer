@@ -166,6 +166,9 @@ final class Screen
         if (!$xterm) {
             $out .= $a->moveTo($w, $h); // park the cursor (no hide sequence in the ansi profile)
         }
+        if ($this->term->config()->baud() === null) { // at a baud rate it is meant to be seen arriving
+            $out = $a->syncStart() . $out . $a->syncEnd(); // drawn at once, no tearing
+        }
         $this->term->write($out);
     }
 }

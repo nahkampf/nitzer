@@ -172,6 +172,21 @@ final class Ansi
     }
 
     /**
+     * Synchronized output (DEC mode 2026): the terminal holds what follows and draws it in one go at syncEnd(), so
+     * a frame never shows half drawn. Terminals without it ignore it. Nothing on the ansi profile. Screen::flush()
+     * sends it around every frame.
+     */
+    public function syncStart(): string
+    {
+        return $this->config->terminal() === 'xterm' ? "\e[?2026h" : '';
+    }
+
+    public function syncEnd(): string
+    {
+        return $this->config->terminal() === 'xterm' ? "\e[?2026l" : '';
+    }
+
+    /**
      * $text as a clickable link to $url (OSC 8: most xterm-type terminals; others show the text and ignore the
      * rest). On the ansi profile, just $text: BBS clients would print the sequence.
      */
