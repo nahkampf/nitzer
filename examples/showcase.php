@@ -20,6 +20,7 @@ use Nitzer\Columns;
 use Nitzer\Config;
 use Nitzer\IdleTimeout;
 use Nitzer\Input;
+use Nitzer\Json;
 use Nitzer\Layout;
 use Nitzer\Console;
 use Nitzer\Effect\FadeIn;
@@ -42,6 +43,7 @@ use Nitzer\Widget\FilePicker;
 use Nitzer\Widget\Focus;
 use Nitzer\Widget\HalfStepProgressBar;
 use Nitzer\Widget\HorizontalLightbar;
+use Nitzer\Widget\LogView;
 use Nitzer\Widget\MaskedField;
 use Nitzer\Widget\Menu;
 use Nitzer\Widget\MenuBar;
@@ -979,6 +981,92 @@ function demoForm(): callable
         $c->text(48, 13, 'its box to be ticked.', $gray);
         $c->text(4, 22, 'Pasting into a field types it in; only the signature keeps the line breaks.', $gray);
         mouseHint($c, 'click any field, choice or button: it takes the focus and the click');
+
+        return true;
+    };
+}
+
+/** A sysop log that keeps coming, next to a JSON document in colors (two themes), each in a LogView. */
+function demoLogJson(): callable
+{
+    $log = new LogView(3, 4, 38, 16, 200);
+    $doc = new LogView(45, 4, 32, 16);
+    $json = new Json();
+    $data = json_decode('{"bbs":"Nitzer","nodes":4,"online":true,"sysop":null,"baud":[2400,14400,33600],'
+        . '"areas":{"General chat":{"messages":1204,"new":12},"Files":{"messages":88,"new":0}},'
+        . '"motd":"Be excellent to each other, and keep your quotes short.","ratio":0.25}');
+    $themes = [Theme::of($json), new Theme([ // amber: one color in three brightnesses
+        'Json.keyFg' => Color::ansi(Color::YELLOW), 'Json.stringFg' => Color::ansi(Color::BROWN),
+        'Json.numberFg' => Color::ansi(Color::YELLOW), 'Json.boolFg' => Color::ansi(Color::BROWN),
+        'Json.nullFg' => Color::ansi(Color::DARK_GRAY), 'Json.punctFg' => Color::ansi(Color::BROWN),
+    ])];
+    $theme = 0;
+    $show = function () use ($doc, $json, $data): void {
+        $top = $doc->lines() === [] ? 0 : $doc->top();
+        $doc->clear();
+        $doc->addLines($json->lines($data));
+        $doc->scrollTo($top);
+    };
+    $show();
+    $names = ['Darkstar', 'Zippy', 'Phreak', 'Lunatic', 'Sysop', 'Cyberwolf'];
+    $events = [
+        ['%s logged on', Color::LIGHT_GREEN], ['%s logged off', Color::GREEN],
+        ['%s downloaded DOOM19S.ZIP', Color::LIGHT_CYAN], ['%s posted in General chat', Color::WHITE],
+        ['%s paged the sysop: is anyone there? it has been a while since the last reply', Color::YELLOW],
+        ['%s was logged off: no key for 300 seconds', Color::LIGHT_RED],
+    ];
+    $panes = [$log, $doc];
+    $focus = 0;
+    $wait = 0.0;
+    $paused = false;
+
+    return function (float $dt, array $keys, Canvas $c) use (
+        $log,
+        $doc,
+        $json,
+        $themes,
+        $show,
+        $names,
+        $events,
+        $panes,
+        &$theme,
+        &$focus,
+        &$wait,
+        &$paused
+    ): bool {
+        foreach ($keys as $k) {
+            $hit = clicked($k, $panes);
+            $focus = $hit ?? ($k === 'tab' ? 1 - $focus : $focus);
+            if ($k === 'esc' || $k === 'q') {
+                return false;
+            } elseif ($k === 'p') {
+                $paused = !$paused;
+            } elseif ($k === 't') {
+                $theme = 1 - $theme;
+                $themes[$theme]->apply($json);
+                $show();
+            } elseif ($k !== 'tab') {
+                $panes[$focus]->handle($k);
+            }
+        }
+        $wait -= $dt;
+        if (!$paused && $wait <= 0) {
+            $wait = 0.4 + mt_rand(0, 100) / 100;
+            [$text, $color] = $events[array_rand($events)];
+            $log->addLines([[
+                [date('H:i:s') . ' ', Color::ansi(Color::DARK_GRAY)],
+                [sprintf($text, $names[array_rand($names)]), Color::ansi($color)],
+            ]]);
+        }
+        frame($c, 'json and a log', 'tab: switch  arrows/page/home/end: scroll  p: pause  t: theme', 'esc: back');
+        $state = $paused ? ', paused' : ($log->following() ? '' : ', scrolled back');
+        foreach ([[2, "log$state"], [44, 'json']] as $i => [$x, $title]) {
+            $fg = Color::ansi($focus === $i ? Color::LIGHT_CYAN : Color::DARK_GRAY);
+            $c->box($x, 3, $x === 2 ? 40 : 34, 18, 'single', $fg, null, 0, " $title ");
+        }
+        $log->draw($c);
+        $doc->draw($c);
+        mouseHint($c, 'click a pane to focus it  wheel: scroll  drag the scrollbar');
 
         return true;
     };
@@ -2415,6 +2503,8 @@ $effects = [
         . 'FadeIn and FadeOut take a background color and three speeds.', 'demoFade'],
 ];
 $viewer = [
+    ['JSON and a log', 'A sysop log that keeps coming and wraps, and a JSON document pretty printed in colors, '
+        . 'each in a LogView you can scroll back.', 'demoLogJson'],
     ['Sample', 'A small piece made for Nitzer: block shading, cursor forward, iCE colors, and enough rows to scroll '
         . '(examples/art/make-sample.php writes it).', function () {
             return demoArt('sample.ans');
@@ -2578,8 +2668,8 @@ $demos = [
             return demoMenu('progress bars', $progress, $cfg, false);
     }],
     ['Windows', 'Message boxes with drop shadows and buttons.', 'demoWindows'],
-    ['Viewer', 'Loads ANSI art (CP437 bytes, SAUCE record, iCE colors) or any text file and scrolls it: with the '
-        . 'keys, or the mouse wheel and the scrollbar where the terminal reports the mouse.',
+    ['Viewer', 'Loads ANSI art (CP437 bytes, SAUCE record, iCE colors), any text file, a log or JSON and scrolls '
+        . 'it: with the keys, or the mouse wheel and the scrollbar where the terminal reports the mouse.',
         function () use ($cfg, $viewer) {
             return demoMenu('viewer', $viewer, $cfg, false);
         }],

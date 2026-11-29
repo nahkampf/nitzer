@@ -39,7 +39,7 @@ php examples/serve.php                         # the showcase over telnet, on po
 - [Line output: Console](#line-output-console)
   - [Cursor control](#cursor-control), [screen](#screen-save-restore-and-clear), [tables](#tables),
     [columns](#columns), [trees](#trees), [progress bars](#progress-bar-console), [charts](#charts),
-    [links and the clipboard](#links-and-the-clipboard)
+    [links and the clipboard](#links-and-the-clipboard), [JSON](#json)
 - [Markup](#markup)
 - [Full screen: Terminal, Screen, Canvas, Loop, Input](#full-screen), [over telnet and other connections](#running-over-a-connection)
 - [Widgets](#widgets), [layout and move()](#layout-and-move), [themes](#themes)
@@ -50,7 +50,7 @@ php examples/serve.php                         # the showcase over telnet, on po
   - [Scrollbars](#scrollbars) for menus, lists, trees and the pager
   - [Forms](#forms-focus-and-button): focus, tab order, groups, disabled widgets, buttons
   - [Progress bars](#progress-bars), [spinners](#spinners), [message boxes](#message-boxes),
-    [pager](#pager-and-ansi-art)
+    [log view](#log-view-logview), [pager](#pager-and-ansi-art)
 - [Effects](#effects)
 - [ANSI art](#pager-and-ansi-art)
 - [Text helpers](#text-helpers)
@@ -216,6 +216,7 @@ Every method returns the console, so calls chain.
 | `write(string $raw)` | send a string as it is: escape sequences included, no indent, no newline |
 | `link(string $text, string $url, ?Color $fg, ?Color $bg, int $attrs = 0)` | a clickable link, no line break; see [links](#links-and-the-clipboard) |
 | `copy(string $text)` | put text on the user's clipboard; see [links](#links-and-the-clipboard) |
+| `json($value, ?Json $style)` | data as pretty printed JSON in colors; see [JSON](#json) |
 | `width()` / `setWidth(?int $width)` | the width used for layout (the terminal's, followed when dynamic; `null` goes back to it) |
 
 ```php
@@ -332,6 +333,26 @@ foreach (Chart::bars($downloads, 50) as $line) { $c->out($line); }
 
 Bars and columns run from 0 to the highest value, or to the `$max` given as the last argument. Negative values
 count as 0.
+
+### JSON
+
+`Nitzer\Json` pretty prints data as JSON in colors: keys, strings, numbers, `true`/`false`, `null` and the
+punctuation each have a color, as public properties, so a [theme](#themes) sets them too (`'Json.keyFg'`).
+
+```php
+$c->json(json_decode($text));                   // printed; json_decode without true keeps {} and [] apart
+
+use Nitzer\Json;
+$json = new Json();
+$json->keyFg = Color::ansi(Color::YELLOW);      // also stringFg, numberFg, boolFg, nullFg, punctFg; $indent (2)
+$c->json($data, $json);
+$json->draw($canvas, 2, 3, $data);              // on a Canvas; returns the rows drawn
+$log->addLines($json->lines($data));            // into a LogView, to scroll
+$json->strings($data, $ansi);                   // lines with escape sequences
+```
+
+It takes data, not JSON text. Arrays with keys 0, 1, 2... are lists and other arrays are objects. Objects
+print their public properties, and `JsonSerializable` prints what it gives.
 
 ### Links and the clipboard
 
@@ -623,6 +644,7 @@ ignores it.
 | `DatePicker` | on the field: opens / closes; on a day: picks it; `<` `>`: a month back / on; elsewhere: closes | |
 | `FilePicker` | highlights a name, again: opens or picks it; on the path at the top: up a directory | from the scrollbar: scrolls |
 | `Pager` | on the scrollbar: scrolls there | from the scrollbar: scrolls |
+| `LogView` | on the scrollbar: scrolls there | from the scrollbar: scrolls |
 | `MessageBox` | on a button: chooses it | |
 
 `MaskedField` takes the focus from a click but keeps its cursor rules. Outside widgets, `Input::mouse()`
@@ -1178,6 +1200,29 @@ $box->draw($c);                        // centered, with a drop shadow
 Left/right/tab move, enter or space chooses, a button's first letter jumps to it and chooses. Properties:
 `$style` (`'double'`), `$fg`, `$bg`, `$borderFg`, `$titleFg`, `$selFg`, `$selBg`, `$shadow`, `$shadowFg`,
 `$shadowBg`.
+
+### Log view: `LogView`
+
+Lines that keep coming: a chat, a sysop log, a job's output. New lines go at the bottom and the view follows
+them. Scroll up and it stays where you are while more arrive; `end`, or scrolling back to the bottom, follows
+again. Long lines wrap at a space, or mid-word when there is none.
+
+```php
+use Nitzer\Widget\LogView;
+
+$log = new LogView(0, 2, 80, 20);               // x, y, width, height; a 5th argument: lines kept (1000)
+$log->add('Caller 42 logged on', Color::ansi(Color::LIGHT_GREEN));   // "\n" starts another line
+$log->addLines([[['16:02 ', $gray], ['Zippy posted', $white]]]);       // a line in more than one color
+$log->addLines($json->lines($data));            // JSON, to scroll through
+$log->handle($key);                             // up/down, pageup/pagedown, home/end
+$log->draw($c);
+```
+
+- **Other methods:** `following()`, `top()`, `scrollTo($row)`, `lines()` (the text kept), `clear()`, `move()`,
+  `contains()`.
+- **Properties:** `$fg` (for `add()` without a color), `$bg`, `$scrollbar` (`null` for none), `$max`.
+- **Mouse:** the wheel scrolls; a click or a drag on the scrollbar scrolls there.
+- A wrapped line starts again at the left edge, not under its own indent.
 
 ### Pager and ANSI art
 Use this to view a textfile or ANSI art. Scrollable up/down. SAUCE records will be read but stripped from output.

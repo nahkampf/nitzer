@@ -335,6 +335,18 @@ final class Console
         return $this;
     }
 
+    /**
+     * Data as pretty printed JSON in colors; $style for colors of your own (see Json).
+     *
+     * @param mixed $value
+     */
+    public function json($value, ?Json $style = null): self
+    {
+        $this->emit(($style ?? new Json())->strings($value, $this->term->ansi()), null, null, 0);
+
+        return $this;
+    }
+
     /** Items in columns, filled down then across like ls; see Columns. */
     public function columns(array $items, ?int $count = null, int $gap = 2): self
     {
