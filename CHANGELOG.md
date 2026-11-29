@@ -1,3 +1,12 @@
+# 0.3.0 (2026-11-30)
+- `LogView`: Basically `tail`. New lines add to the bottom, autoscroll. Scrolling up pauses the autoscroller. Wraps at spaces, keeps the last 1000 lines, lines in several colors.
+- `Json`: pretty printed JSON in colors, themable (`'Json.keyFg'`). `Console::json()`, `draw()` on a Canvas, or `lines()` into a LogView.
+- Synchronized output (DEC mode 2026): each `Screen::flush()` drawn in one go, no tearing. xterm profile only, not with `baud`. Raw screen output now starts with `ESC[?2026h` and ends with `ESC[?2026l`.
+- Window title (OSC 2): `Terminal::title()`, `Console::title()`. Old title saved and put back by `title(null)` or `leave()`. xterm profile only.
+- Attributes `Ansi::DIM`, `Ansi::ITALIC`, `Ansi::STRIKE`, Markup `@@dim@@`, `@@italic@@`, `@@strike@@`. xterm profile only; left out on ansi.
+- Loop timers: `after()`, `every()` (return false to stop), `cancel()`, `fire($now)` for tests.
+- Showcase: JSON and a log screen (under Viewer), new attributes on the Attributes page, titles in the showcase and `bbs.php`.
+
 # 0.2.0 (2026-11-29)
 - Telnet and raw connections: `input=telnet` negotiates with the client, reads window size (NAWS) and terminal type (TTYPE), picks profile, charset and colors from it. `input=raw` for BBSes that do the protocol themselves.
 - `examples/serve.php`: small telnet server that runs a script per "caller". Try the showcase from SyncTERM or `telnet`.
