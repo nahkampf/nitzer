@@ -39,7 +39,7 @@ php examples/serve.php                         # the showcase over telnet, on po
 - [Line output: Console](#line-output-console)
   - [Cursor control](#cursor-control), [screen](#screen-save-restore-and-clear), [tables](#tables),
     [columns](#columns), [trees](#trees), [progress bars](#progress-bar-console), [charts](#charts),
-    [links and the clipboard](#links-and-the-clipboard), [JSON](#json)
+    [links and the clipboard](#links-and-the-clipboard), [window title](#window-title), [JSON](#json)
 - [Markup](#markup)
 - [Full screen: Terminal, Screen, Canvas, Loop, Input](#full-screen), [over telnet and other connections](#running-over-a-connection)
 - [Widgets](#widgets), [layout and move()](#layout-and-move), [themes](#themes)
@@ -216,6 +216,7 @@ Every method returns the console, so calls chain.
 | `write(string $raw)` | send a string as it is: escape sequences included, no indent, no newline |
 | `link(string $text, string $url, ?Color $fg, ?Color $bg, int $attrs = 0)` | a clickable link, no line break; see [links](#links-and-the-clipboard) |
 | `copy(string $text)` | put text on the user's clipboard; see [links](#links-and-the-clipboard) |
+| `title(?string $title)` | set the window title; `null` puts the old one back; see [window title](#window-title) |
 | `json($value, ?Json $style)` | data as pretty printed JSON in colors; see [JSON](#json) |
 | `width()` / `setWidth(?int $width)` | the width used for layout (the terminal's, followed when dynamic; `null` goes back to it) |
 
@@ -376,6 +377,20 @@ $ansi->clipboard($text);
 
 Control characters are taken out of URLs, so text from a caller can't end the sequence early. With the mouse
 on, the program gets the clicks, so a link may need Shift-click (Option in iTerm2) to open.
+
+### Window title
+
+```php
+$term->title('Nitzer BBS · node 2');            // or $console->title(...)
+$term->title(null);                             // the old title back; leave() does it too
+$ansi->title('Nitzer BBS');                     // just the string (OSC 2)
+```
+
+Almost every xterm-type terminal shows it, in the window or tab. The first `title()` saves the old title on the
+terminal's title stack, and `title(null)` or `leave()` puts it back. That works in xterm, GNOME Terminal and
+other VTE ones, kitty, WezTerm and foot. Terminals without the stack keep the last title until something
+sets another. tmux shows it only with `set-titles on`. Nitzer sends it on the xterm profile only, since a BBS
+client would print it. Control characters are taken out, as in links.
 
 ### Trees
 

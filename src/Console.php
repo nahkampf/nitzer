@@ -136,6 +136,14 @@ final class Console
         return $this->inline($ansi->linkStart($url) . $this->style($text, $fg, $bg, $attrs) . $ansi->linkStart(''));
     }
 
+    /** Set the window title; null puts the old one back (see Terminal::title()). */
+    public function title(?string $title): self
+    {
+        $this->term->title($title);
+
+        return $this;
+    }
+
     /** Put $text on the user's clipboard (OSC 52; see Ansi::clipboard() for the terminals that do it). */
     public function copy(string $text): self
     {

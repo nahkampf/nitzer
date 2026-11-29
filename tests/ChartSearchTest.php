@@ -124,4 +124,25 @@ final class ChartSearchTest extends TestCase
         $this->assertSame(1, preg_match('/\e\]8;;https:\/\/x\.org\e\\\\(\e\[[0-9;]*m)?ab\e\]8;;\e\\\\/', $out));
         $this->assertSame(1, substr_count($out, 'https://x.org'));    // opened once for both cells
     }
+
+    public function testWindowTitleIsSetAndPutBack(): void
+    {
+        $xterm = new Ansi(new Config(['terminal' => 'xterm']));
+        $this->assertSame("\e]2;Nitzer BBS\e\\", $xterm->title("Nitzer\e BBS"));       // no escape gets through
+        $mem = fopen('php://memory', 'w+');
+        $this->assertNotFalse($mem);
+        $term = new Terminal(new Config(['terminal' => 'xterm']), $mem);
+        $term->title('One');
+        $term->title('Two');                                          // saved once
+        $term->title(null);
+        $term->title(null);                                           // nothing left to put back
+        rewind($mem);
+        $this->assertSame("\e[22;0t\e]2;One\e\\\e]2;Two\e\\\e[23;0t", stream_get_contents($mem));
+
+        $bbs = fopen('php://memory', 'w+');
+        $this->assertNotFalse($bbs);
+        (new Terminal(new Config(['terminal' => 'ansi']), $bbs))->title('One');
+        rewind($bbs);
+        $this->assertSame('', stream_get_contents($bbs));
+    }
 }

@@ -43,6 +43,8 @@ final class Terminal
     private $reported;
     /** @var bool mouse reports wanted (Config mouse, then mouse()) */
     private $mouse;
+    /** @var bool the old title is saved on the terminal's title stack, to put back */
+    private $titled = false;
     /** @var float when the bytes written so far are done sending at the Config baud rate */
     private $due = 0.0;
 
@@ -88,6 +90,26 @@ final class Terminal
     public function input(): Input
     {
         return new Input($this->in, $this->telnet, $this->config->idle());
+    }
+
+    /**
+     * Set the window title (xterm profile; nothing on the ansi one). The first call saves the old title, and
+     * title(null) or leave() puts it back. Where the terminal has no title stack the old title can't come back
+     * (Terminal.app, Windows Terminal): there the title stays until something sets another.
+     */
+    public function title(?string $title): void
+    {
+        if ($title === null) {
+            if ($this->titled) {
+                $this->titled = false;
+                $this->write($this->ansi->titlePop());
+            }
+
+            return;
+        }
+        $push = $this->titled ? '' : $this->ansi->titlePush();
+        $this->titled = $this->titled || $push !== '';
+        $this->write($push . $this->ansi->title($title));
     }
 
     /** On a network connection ('telnet' or 'raw') rather than a tty. */
@@ -231,6 +253,7 @@ final class Terminal
             return;
         }
         $this->entered = false;
+        $this->title(null);
         $a = $this->ansi;
         $s = ($this->mouse ? $a->mouseOff() : '') . ($this->config->paste() ? $a->pasteOff() : '') . $a->reset()
             . $a->cursorShow() . $a->altScreenOff();

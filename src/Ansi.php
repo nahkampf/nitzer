@@ -172,6 +172,27 @@ final class Ansi
     }
 
     /**
+     * Set the window (and tab) title, OSC 2. Nothing on the ansi profile. Control characters are taken out.
+     * Terminal::title() also puts the old title back afterwards.
+     */
+    public function title(string $title): string
+    {
+        return $this->config->terminal() === 'xterm' ? "\e]2;" . self::clean($title) . "\e\\" : '';
+    }
+
+    /** Save the title on the terminal's title stack (xterm, VTE, kitty, WezTerm, foot; others ignore it). */
+    public function titlePush(): string
+    {
+        return $this->config->terminal() === 'xterm' ? "\e[22;0t" : '';
+    }
+
+    /** Put the title saved by titlePush() back. */
+    public function titlePop(): string
+    {
+        return $this->config->terminal() === 'xterm' ? "\e[23;0t" : '';
+    }
+
+    /**
      * Synchronized output (DEC mode 2026): the terminal holds what follows and draws it in one go at syncEnd(), so
      * a frame never shows half drawn. Terminals without it ignore it. Nothing on the ansi profile. Screen::flush()
      * sends it around every frame.

@@ -52,6 +52,7 @@ $cfg = new Config($opts);
 $term = new Terminal($cfg);
 $term->enter();
 $cfg = $term->config(); // on telnet, the client's terminal type decided the 'auto' options
+$term->title('Nitzer BBS'); // xterm-type terminals; leave() puts the old title back
 $screen = new Screen($term);
 
 $modem = Typewriter::baud("ATDT 555-0199\nCONNECT 2400/ARQ/V42BIS\n\n*** Welcome to NITZER BBS ***\n", 600);

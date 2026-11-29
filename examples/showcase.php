@@ -2485,6 +2485,7 @@ $cfg = new Config($opts);
 $term = new Terminal($cfg);
 $term->enter();
 $cfg = $term->config(); // on telnet, what the client said it is decided the 'auto' options
+$term->title('Nitzer showcase'); // xterm-type terminals; leave() puts the old title back
 $screen = new Screen($term);
 
 // label (distinct first letters: they are the menu hotkeys), description, factory (null = quit)
