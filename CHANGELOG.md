@@ -1,3 +1,6 @@
+# Unreleased
+- Fixed: typed `å`, `ä`, `ö` and other non-ASCII characters were dropped for CP437 callers (input was only read as UTF-8). `Terminal::input()` now follows the charset.
+
 # 0.3.0 (2026-11-30)
 - `LogView`: Basically `tail`. New lines add to the bottom, autoscroll. Scrolling up pauses the autoscroller. Wraps at spaces, keeps the last 1000 lines, lines in several colors.
 - `Json`: pretty printed JSON in colors, themable (`'Json.keyFg'`). `Console::json()`, `draw()` on a Canvas, or `lines()` into a LogView.

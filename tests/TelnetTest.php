@@ -149,9 +149,12 @@ final class TelnetTest extends TestCase
         fwrite($client, self::NAWS_100X30 . "\xff\xfa\x18\x00xterm-256color\xff\xf0");
         $term = new Terminal(new Config(['input' => 'telnet']), $server, $server);
         $this->assertSame(['ansi', 'cp437'], [$term->config()->terminal(), $term->config()->charset()]); // unknown yet
+        $input = $term->input(); // made while still cp437: it follows the change
         $term->enter();
         $this->assertSame(['xterm', 'utf-8'], [$term->config()->terminal(), $term->config()->charset()]);
         $this->assertSame(Color::DEPTH_256, $term->config()->colors());
+        fwrite($client, 'é');
+        $this->assertSame(['é'], $input->poll(0.5));
         $term->leave();
 
         [$server, $client] = $this->connection();
@@ -163,6 +166,8 @@ final class TelnetTest extends TestCase
         $term->write("─█é▼\u{00A0}e\u{0301}ą");     // nbsp is 0xFF: doubled on telnet; accents joined or dropped
         $accents = class_exists(\Normalizer::class) ? "\x82a" : 'e?';
         $this->assertSame("\xc4\xdb\x82v\xff\xff" . $accents, fread($client, 8192));
+        fwrite($client, "\x86\x84\x94");
+        $this->assertSame(['å', 'ä', 'ö'], $term->input()->poll(0.5));
         $term->leave();
     }
 

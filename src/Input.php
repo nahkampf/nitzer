@@ -22,6 +22,8 @@ namespace Nitzer;
  * With an idle timeout (Config idle, through Terminal::input()), poll() throws IdleTimeout once that long has
  * passed without a key; idle() and left() tell you in time to warn.
  *
+ * Input is read as UTF-8, or as CP437 when the Terminal's Config charset is that; keys are UTF-8 either way.
+ *
  * Needs Terminal::enter() first. Ctrl-C does not arrive as a key: it is a signal (restore needs ext-pcntl).
  */
 final class Input
@@ -41,6 +43,8 @@ final class Input
 
     private $in;
     private $telnet;
+    /** @var \Closure|null says whether the bytes are CP437; asked each time, as Terminal::enter() can change it */
+    private $cp437;
     private $buf = '';
     /** @var float|null seconds without a key before poll() throws IdleTimeout */
     private $timeout;
@@ -52,9 +56,11 @@ final class Input
      *
      * @param resource|null $stream  defaults to STDIN
      * @param float|null    $timeout seconds without a key before poll() throws IdleTimeout; null = never
+     * @param \Closure|null $cp437   returns true when the stream sends CP437 bytes; null = UTF-8
      */
-    public function __construct($stream = null, ?Telnet $telnet = null, ?float $timeout = null)
+    public function __construct($stream = null, ?Telnet $telnet = null, ?float $timeout = null, ?\Closure $cp437 = null)
     {
+        $this->cp437 = $cp437;
         $this->in = $stream ?? STDIN;
         $this->telnet = $telnet;
         $this->timeout = $timeout;
@@ -82,10 +88,11 @@ final class Input
     public function poll(?float $timeout = 0.0): array
     {
         $this->fill($timeout);
-        [$keys, $this->buf] = self::parse($this->buf);
+        $cp437 = $this->cp437 !== null && ($this->cp437)();
+        [$keys, $this->buf] = self::parse($this->buf, false, $cp437);
         if ($this->buf !== '') { // partial sequence: give the rest a moment to arrive
             $got = $this->fill(self::ESC_WAIT);
-            [$more, $this->buf] = self::parse($this->buf, !$got);
+            [$more, $this->buf] = self::parse($this->buf, !$got, $cp437);
             $keys = array_merge($keys, $more);
         }
         if ($keys !== []) {
@@ -153,16 +160,17 @@ final class Input
 
     /**
      * Pure parser. $final = no more bytes are coming, so a lone ESC is the Escape key.
+     * $cp437 = bytes above 0x7F are CP437 characters, not UTF-8.
      *
      * @return array{0: string[], 1: string} keys and the unconsumed rest
      */
-    public static function parse(string $buf, bool $final = false): array
+    public static function parse(string $buf, bool $final = false, bool $cp437 = false): array
     {
         $keys = [];
         $n = strlen($buf);
         $i = 0;
         while ($i < $n) {
-            [$key, $used] = self::one($buf, $i, $final);
+            [$key, $used] = self::one($buf, $i, $final, $cp437);
             if ($used === 0) {
                 break;
             }
@@ -194,7 +202,7 @@ final class Input
     }
 
     /** @return array{0: ?string, 1: int} key (null = nothing to report) and bytes used (0 = need more) */
-    private static function one(string $b, int $i, bool $final): array
+    private static function one(string $b, int $i, bool $final, bool $cp437): array
     {
         $c = ord($b[$i]);
         $left = strlen($b) - $i;
@@ -203,7 +211,7 @@ final class Input
                 return $final ? ['esc', 1] : [null, 0];
             }
             if ($b[$i + 1] === '[') {
-                return self::csi($b, $i, $final);
+                return self::csi($b, $i, $final, $cp437);
             }
             if ($b[$i + 1] === 'O') {
                 if ($left < 3) {
@@ -212,7 +220,7 @@ final class Input
 
                 return [self::SS3[$b[$i + 2]] ?? null, 3];
             }
-            [$key, $used] = self::one($b, $i + 1, $final);
+            [$key, $used] = self::one($b, $i + 1, $final, $cp437);
             if ($used === 0) {
                 return $final ? ['esc', 1] : [null, 0];
             }
@@ -241,6 +249,9 @@ final class Input
         if ($c < 0x7f) {
             return [chr($c), 1];
         }
+        if ($cp437) {
+            return [Cp437::glyph($c), 1];
+        }
         $len = $c >= 0xF0 && $c < 0xF8 ? 4 : ($c >= 0xE0 ? 3 : ($c >= 0xC0 ? 2 : 0));
         if ($len === 0 || $c >= 0xF8) {
             return [null, 1]; // stray continuation or invalid byte
@@ -254,7 +265,7 @@ final class Input
     }
 
     /** @return array{0: ?string, 1: int} */
-    private static function csi(string $b, int $i, bool $final): array
+    private static function csi(string $b, int $i, bool $final, bool $cp437): array
     {
         $n = strlen($b);
         $j = $i + 2;
@@ -283,10 +294,10 @@ final class Input
             if ($end === false) {
                 $all = $n - $i > self::PASTE_MAX;
 
-                return $all ? ['paste:' . self::lines(substr($b, $j + 1)), $n - $i] : [null, 0];
+                return $all ? ['paste:' . self::lines(substr($b, $j + 1), $cp437), $n - $i] : [null, 0];
             }
 
-            return ['paste:' . self::lines(substr($b, $j + 1, $end - $j - 1)), $end + 6 - $i];
+            return ['paste:' . self::lines(substr($b, $j + 1, $end - $j - 1), $cp437), $end + 6 - $i];
         }
         $parts = explode(';', $params);
         $num = (int) $parts[0];
@@ -310,9 +321,15 @@ final class Input
         return [$prefix . $key, $len];
     }
 
-    /** Line breaks of any kind as "\n". */
-    private static function lines(string $s): string
+    /** Pasted bytes as UTF-8, line breaks of any kind as "\n". */
+    private static function lines(string $s, bool $cp437): string
     {
+        if ($cp437) {
+            $s = (string) preg_replace_callback('/[\x80-\xFF]/', function (array $m): string {
+                return Cp437::glyph(ord($m[0]));
+            }, $s);
+        }
+
         return str_replace(["\r\n", "\r"], "\n", $s);
     }
 

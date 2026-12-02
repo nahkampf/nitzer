@@ -16,8 +16,8 @@ namespace Nitzer;
  * (telnet NAWS, else a cursor position report, else 80x25), Ctrl-C is the 'ctrl-c' key, and Input must be
  * $terminal->input(). On telnet the client also names its terminal (TTYPE), and the Config options left on
  * 'auto' (terminal, colors, charset) are decided again from that, so config() and ansi() can change in enter()
- * (Screen and Console ask for them every time). With charset cp437, write() sends CP437 bytes. A socket a BBS
- * passes as a number opens with fopen('php://fd/N', 'r+').
+ * (Screen and Console ask for them every time). With charset cp437, write() sends CP437 bytes and input() reads
+ * them. A socket a BBS passes as a number opens with fopen('php://fd/N', 'r+').
  */
 final class Terminal
 {
@@ -89,7 +89,9 @@ final class Terminal
      */
     public function input(): Input
     {
-        return new Input($this->in, $this->telnet, $this->config->idle());
+        return new Input($this->in, $this->telnet, $this->config->idle(), function (): bool {
+            return $this->config->charset() === 'cp437';
+        });
     }
 
     /**

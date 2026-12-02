@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Nitzer\Tests;
 
 use Nitzer\IdleTimeout;
+use Nitzer\Config;
 use Nitzer\Input;
+use Nitzer\Terminal;
 use PHPUnit\Framework\TestCase;
 
 final class InputTest extends TestCase
@@ -104,6 +106,26 @@ final class InputTest extends TestCase
     public function testUnknownSequencesAreDropped(): void
     {
         $this->assertSame([['a', 'b'], ''], Input::parse("a\e[?1;2cb\e[99~\xFF"));
+    }
+
+    public function testCp437BytesAreCharacters(): void
+    {
+        $this->assertSame([['å', 'ä', 'ö'], ''], Input::parse("\x86\x84\x94", false, true));
+        $this->assertSame([['─', 'a', 'alt-ä'], ''], Input::parse("\xC4a\e\x84", false, true));
+        $this->assertSame([['paste:å' . "\n"], ''], Input::parse("\e[200~\x86\r\e[201~", false, true));
+        // an old-form mouse report past column 94 has high bytes that are not characters
+        $this->assertSame([['mouse-left:100,0'], ''], Input::parse("\e[M \x85!", false, true));
+    }
+
+    public function testTerminalInputFollowsTheCharset(): void
+    {
+        foreach (['cp437' => "\x86", 'utf-8' => 'å'] as $charset => $bytes) {
+            $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+            $this->assertNotFalse($pair);
+            $term = new Terminal(new Config(['input' => 'raw', 'charset' => $charset]), $pair[0], $pair[0]);
+            fwrite($pair[1], $bytes);
+            $this->assertSame(['å'], $term->input()->poll(0.5));
+        }
     }
 
     public function testPollReadsAStream(): void

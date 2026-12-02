@@ -512,7 +512,8 @@ are kept. Read the result from `$term->config()` after `enter()`.
 
 With charset `'cp437'`, `write()` sends every character as its CP437 byte, so DOS-era clients (SyncTERM in its
 default mode, NetRunner, mTelnet, a real DOS terminal program) show box drawing and shading as they should.
-You still write UTF-8 everywhere. Characters CP437 lacks go out as a close stand-in (`▲` as `^`, `…` as `.`)
+Typing works the same way back: `$term->input()` reads the
+caller's CP437 bytes, so `å` or `é` arrives as that key. You still write UTF-8 everywhere. Characters CP437 lacks go out as a close stand-in (`▲` as `^`, `…` as `.`)
 or `?`, one byte each so the layout holds. `Cp437::encode()` and `Cp437::glyph()` do the conversion.
 
 ```php
