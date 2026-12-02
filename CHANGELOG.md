@@ -1,4 +1,4 @@
-# Unreleased
+# 0.3.1 (2026-12-02)
 - Fixed: typed `å`, `ä`, `ö` and other non-ASCII characters were dropped for CP437 callers (input was only read as UTF-8). `Terminal::input()` now follows the charset.
 
 # 0.3.0 (2026-11-30)
