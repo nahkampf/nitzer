@@ -478,7 +478,8 @@ and `br` return to.
 `new Terminal(Config $config, $out = STDOUT, $in = STDIN)`. `enter()` switches to raw keys (no echo, no line
 buffering), hides the cursor and, on xterm, uses the alternate screen; `leave()` undoes all of it and is safe
 to call twice. Call it in a `finally`. `size()` is `[cols, rows]`, `write($s)` sends raw output, `ansi()` and
-`config()` give the settings.
+`config()` give the settings. `remote()` is true on a telnet or raw connection, and `isTty()` when input and
+output are both a terminal (it needs ext-posix, and is false without it).
 
 Ctrl-C is a signal, not a key: with ext-pcntl Nitzer restores the terminal on it. (On a connection it is the
 `'ctrl-c'` key.)
@@ -808,6 +809,9 @@ $bar = new HorizontalLightbar(4, 6, ['Yes', 'No', 'Cancel'], $fg, $bg, $activeFg
 $i = $bar->handle($key);               // left/right (wrapping), home/end; enter or a first letter: the index
 ```
 
+`selected()` is the highlighted index, `select($i)` moves the highlight, `label($i)` is an item's text and
+`width()` the cells the whole bar takes, gaps included.
+
 #### Menu bar with dropdowns
 
 ![A gray menu bar with the File dropdown open: New, Open..., Save, a separator and Exit, with a drop shadow](docs/menubar.png)
@@ -822,7 +826,8 @@ $bar->draw($c);                        // draw it last: the dropdown goes over t
 
 `'-'` in a dropdown is a separator. Colors: `$fg`, `$bg`, `$selFg`, `$selBg`, `$dropFg`, `$dropBg`,
 `$dropSelFg`, `$dropSelBg`, `$borderFg`, `$shadowFg`, `$shadowBg`; also `$style` (a box style) and `$shadow`.
-`isOpen()`, `close()`.
+`isOpen()`, `close()`. For the labels on the bar itself: `selected()` is the current one's index, `select($i)`
+moves to one (closing an open dropdown), `label($i)` is its text, and `width()` the cells the bar takes.
 
 #### Tree view
 
@@ -1282,7 +1287,12 @@ $text = Art::fit(file_get_contents('readme.txt'), 76);  // an Art: plain text wo
 $long = Art::fit(file_get_contents('server.log'), 76, false); // not wrapped: scroll it sideways
 echo $art->toAnsi(new Nitzer\Ansi($cfg));               // line-oriented output
 $art->sauce();                                          // title, author, group, date, width, ice; or null
+$art->ice();                                            // read with iCE colors? Pass it on as Config 'ice'
 ```
+
+To scroll from code, `scrollTo($row)` and `scrollLeftTo($column)` stop at the ends. `top()` and `left()` are
+the first row and column in view, `maxTop()` and `maxLeft()` the furthest they go. The limits depend on the
+window's size and scrollbar, so read them after the first `draw()`.
 
 `Art::load()` and `Art::parse()` take `?int $width`, `?bool $ice` and `?bool $utf8` to override what the file
 says. UTF-8 is detected by a BOM, or when there is no SAUCE record and the bytes are valid UTF-8.
@@ -1358,7 +1368,8 @@ $stopped = $h->run($tick, "mouse-left:$x,$y"); // true when the tick returned fa
 | `examples/showcase.php` | everything, in a menu |
 | `examples/bbs.php` | a small fake BBS: modem connect, login, lightbar menu, dialogs |
 | `examples/console.php` | line output: text, rules, tables, columns, progress, cursor control |
-| `examples/view.php` | the viewer: `php examples/view.php file.ans [cols=60] [rows=15]` |
+| `examples/view.php` | the viewer: `php examples/view.php file.ans [cols=60] [rows=15]`; also `wrap=0` (don't wrap plain text), `width=132` and `ice=1` (read the file as art, so no wrapping), `dump=1` (print it and exit) |
+| `examples/serve.php` | a telnet server running the showcase for each caller, see [connections](#running-over-a-connection) |
 | `examples/keys.php` | prints the name of every key you press |
 | `examples/testcard.php`, `examples/banner.php` | colors and attributes on your terminal |
 
