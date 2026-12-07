@@ -1,4 +1,4 @@
-# Unreleased
+# 0.4.0 (2026-12-07)
 - `Pager` scrolls sideways (left/right) when the source is wider than its window; `left()`, `maxLeft()`, `scrollLeftTo()`.
 - `Art::fit($bytes, $width, false)`: plain text without word wrap. `examples/view.php wrap=0`, and `w` in the showcase text file screen.
 
