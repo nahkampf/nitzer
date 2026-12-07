@@ -1,8 +1,11 @@
 #!/bin/sh
-# Lint and test against a real PHP 7.1 (host PHP is newer and accepts newer syntax).
-# Needs `composer install` first (platform is pinned to 7.1.33).
+# Lint and test against a real PHP 7.1 in Docker (host PHP is newer and accepts newer syntax).
+# Its own vendor71/ with PHPUnit 7.5, resolved for 7.1; vendor/ (PHPUnit 9.6, host PHP) is left alone.
 cd "$(dirname "$0")/.." || exit 1
+cp composer.json composer71.json
+export COMPOSER=composer71.json COMPOSER_VENDOR_DIR=vendor71
+composer config platform.php 7.1.33 && composer update --quiet || exit 1
 docker run --rm -v "$PWD":/app -w /app php:7.1-cli sh -c '
     for f in $(find src tests examples -name "*.php"); do php -l "$f" >/dev/null || exit 1; done
-    vendor/bin/phpunit
+    vendor71/bin/phpunit --bootstrap vendor71/autoload.php
 '

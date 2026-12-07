@@ -1,3 +1,5 @@
 /vendor/
 /composer.lock
+/vendor71/
+/composer71.*
 .phpunit.result.cache
