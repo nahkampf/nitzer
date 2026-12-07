@@ -2349,15 +2349,16 @@ function demoIntro(): callable
     };
 }
 
-/** A text file in a centered 60x15 window, or full screen (f). The text is wrapped to whichever width is shown. */
+/** A text file in a centered 60x15 window, or full screen (f). The text is wrapped to whichever width is shown, or (w) not, and scrolls sideways. */
 function demoText(string $file): callable
 {
     $bytes = (string) file_get_contents(__DIR__ . '/art/' . $file);
     $full = false;
+    $wrap = true;
     $pager = null;
     $lines = 0;
 
-    return function (float $dt, array $keys, Canvas $c) use ($bytes, &$full, &$pager, &$lines): bool {
+    return function (float $dt, array $keys, Canvas $c) use ($bytes, &$full, &$wrap, &$pager, &$lines): bool {
         foreach ($keys as $k) {
             if ($k === 'esc' && !$full) {
                 return false;
@@ -2365,6 +2366,9 @@ function demoText(string $file): callable
             if ($k === 'f' || $k === 'esc') {
                 $full = !$full;
                 $pager = null; // rewrap for the new width
+            } elseif ($k === 'w') {
+                $wrap = !$wrap;
+                $pager = null;
             } elseif ($pager !== null) {
                 $pager->handle($k);
             }
@@ -2373,7 +2377,7 @@ function demoText(string $file): callable
         $x = $full ? 0 : intdiv($c->width() - $w, 2);
         $y = $full ? 0 : 3;
         if ($pager === null) {
-            $canvas = Art::fit($bytes, $w - 1)->canvas(); // the last column is the scrollbar's
+            $canvas = Art::fit($bytes, $w - 1, $wrap)->canvas(); // the last column is the scrollbar's
             $lines = $canvas->height();
             $pager = new Pager($canvas, $x, $y, $full ? null : $w, $full ? null : $h);
             $pager->scrollbar = new Scrollbar();
@@ -2381,7 +2385,12 @@ function demoText(string $file): callable
         if ($full) {
             $c->clear();
         } else {
-            $note = sprintf('row %d/%d  up/down  pageup/pagedown  home/end  f: full screen', $pager->top() + 1, $lines);
+            $note = sprintf(
+                'row %d/%d  col %d  arrows pgup/dn home/end  f: full  w: wrap',
+                $pager->top() + 1,
+                $lines,
+                $pager->left() + 1
+            );
             frame($c, 'text file', $note, 'esc: back');
             $c->box($x - 1, $y - 1, $w + 2, $h + 2, 'single', Color::ansi(Color::DARK_GRAY));
             $c->text($x - 1, $y + $h + 2, 'Mouse: the wheel scrolls; click or drag the scrollbar to jump.', Color::ansi(Color::DARK_GRAY));
@@ -2521,7 +2530,8 @@ $viewer = [
     ['Long + ICE', 'TDC22 by VileR: 200 rows with iCE colors. Press i to see it without iCE.', function () {
         return demoArt('viler-tdc22.ans');
     }],
-    ['Text file', 'Plain UTF-8 text, wrapped to a 60x15 window or (f) the full screen at any terminal size. '
+    ['Text file', 'Plain UTF-8 text, wrapped to a 60x15 window or (f) the full screen at any terminal size, or (w) unwrapped, '
+        . 'scrolling left and right. '
         . 'Page keys work in both the VT (ESC[5~) and the ANSI-BBS (ESC[V) form.', function () {
             return demoText('sample.txt');
     }],

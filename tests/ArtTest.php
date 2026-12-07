@@ -189,6 +189,27 @@ final class ArtTest extends TestCase
         $this->assertSame(0, $short->top()); // art shorter than the window doesn't scroll
     }
 
+    public function testPagerScrollsSidewaysOverUnwrappedText(): void
+    {
+        $src = Art::fit("abcdefgh\nij", 4, false)->canvas();
+        $this->assertSame([8, 2], [$src->width(), $src->height()]);
+        $p = new Pager($src, 0, 0, 5, 2);
+        $p->handle('left');
+        $this->assertSame(0, $p->left());
+        for ($i = 0; $i < 9; $i++) {
+            $p->handle('right');
+        }
+        $this->assertSame(3, $p->left()); // stops when the last column is at the right edge
+        $c = new Canvas(5, 2);
+        $p->draw($c);
+        $this->assertSame('defgh', $this->row($c, 0));
+        $p->draw(new Canvas(20, 2)); // the window is still 5 wide
+        $this->assertSame(3, $p->left());
+        $p->move(0, 0, 8);
+        $p->draw(new Canvas(20, 2));
+        $this->assertSame(0, $p->left());
+    }
+
     public function testPagerWithoutASizeFillsTheCanvasItIsDrawnOn(): void
     {
         $src = new Canvas(30, 20);

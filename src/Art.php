@@ -75,9 +75,12 @@ final class Art
     /**
      * For a viewer of $width columns. Art (escape codes, a SAUCE record, or CP437 high bytes) keeps its own width:
      * the SAUCE one, else 80. Plain ASCII or UTF-8 text is word-wrapped to $width; lines that already fit are kept
-     * as they are, so indentation and text tables survive.
+     * as they are, so indentation and text tables survive. With $wrap false nothing is wrapped: the canvas is as wide
+     * as the longest line (at least $width), for a Pager to scroll sideways.
+     *
+     * ponytail: unwrapped, every row is as wide as the longest line; cap it if huge one-line files matter.
      */
-    public static function fit(string $bytes, int $width): self
+    public static function fit(string $bytes, int $width, bool $wrap = true): self
     {
         $data = strncmp($bytes, "\xEF\xBB\xBF", 3) === 0 ? substr($bytes, 3) : $bytes;
         $cp437 = preg_match('/[\x80-\xFF]/', $data) === 1 && !self::isUtf8($data);
@@ -89,7 +92,10 @@ final class Art
             while (($tab = strpos($line, "\t")) !== false) {
                 $line = substr_replace($line, str_repeat(' ', 8 - Text::width(substr($line, 0, $tab)) % 8), $tab, 1);
             }
-            array_push($lines, ...(Text::width($line) <= $width ? [$line] : Text::wrap($line, $width)));
+            array_push($lines, ...(!$wrap || Text::width($line) <= $width ? [$line] : Text::wrap($line, $width)));
+        }
+        if (!$wrap) {
+            $width = max($width, ...array_map([Text::class, 'width'], $lines ?: ['']));
         }
 
         return self::parse(implode("\n", $lines), $width);

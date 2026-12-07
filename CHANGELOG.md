@@ -1,3 +1,7 @@
+# Unreleased
+- `Pager` scrolls sideways (left/right) when the source is wider than its window; `left()`, `maxLeft()`, `scrollLeftTo()`.
+- `Art::fit($bytes, $width, false)`: plain text without word wrap. `examples/view.php wrap=0`, and `w` in the showcase text file screen.
+
 # 0.3.1 (2026-12-02)
 - Fixed: typed `å`, `ä`, `ö` and other non-ASCII characters were dropped for CP437 callers (input was only read as UTF-8). `Terminal::input()` now follows the charset.
 

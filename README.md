@@ -1265,7 +1265,7 @@ $log->draw($c);
 - A wrapped line starts again at the left edge, not under its own indent.
 
 ### Pager and ANSI art
-Use this to view a textfile or ANSI art. Scrollable up/down. SAUCE records will be read but stripped from output.
+Use this to view a textfile or ANSI art. Scrollable up/down, and left/right when wider than the window. SAUCE records will be read but stripped from output.
 
 ```php
 use Nitzer\Art;
@@ -1274,11 +1274,12 @@ use Nitzer\Widget\Pager;
 $art = Art::load('logo.ans');                          // CP437 or UTF-8, SAUCE record, iCE colors
 $pager = new Pager($art->canvas());                    // full screen
 $pager = new Pager($art->canvas(), 10, 3, 60, 15);     // a 60x15 window at 10, 3
-$pager->handle($key);                                  // up/down, pageup/pagedown, home/end
+$pager->handle($key);                                  // up/down, left/right, pageup/pagedown, home/end
 $pager->scrollbar = new Scrollbar();                   // optional, in the window's last column
 $pager->draw($c);
 
 $text = Art::fit(file_get_contents('readme.txt'), 76);  // an Art: plain text word-wrapped to 76, art as it is
+$long = Art::fit(file_get_contents('server.log'), 76, false); // not wrapped: scroll it sideways
 echo $art->toAnsi(new Nitzer\Ansi($cfg));               // line-oriented output
 $art->sauce();                                          // title, author, group, date, width, ice; or null
 ```

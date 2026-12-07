@@ -8,10 +8,11 @@ use Nitzer\Canvas;
 use Nitzer\Input;
 
 /**
- * Shows a window onto a Canvas that is taller than the screen (ANSI art, a long text) and scrolls it.
- * handle() takes key names from Input: up/down, pageup/pagedown, home/end. The window is drawn at ($x, $y),
- * $width by $height cells; art narrower than that leaves the rest of the window alone. A null width or height
- * runs to the edge of the canvas it is drawn on (so new Pager($art, 0, 0) is full screen, at any terminal size).
+ * Shows a window onto a Canvas that is taller or wider than it (ANSI art, a long text) and scrolls it.
+ * handle() takes key names from Input: up/down, left/right (when wider), pageup/pagedown, home/end.
+ * The window is drawn at ($x, $y), $width by $height cells; art narrower than that leaves the rest of the window
+ * alone. A null width or height runs to the edge of the canvas it is drawn on (so new Pager($art, 0, 0) is full
+ * screen, at any terminal size).
  * Give it a Scrollbar and it takes the window's last column; with the mouse on (Config mouse), a click or a drag on
  * it scrolls there, and the wheel scrolls like up/down.
  */
@@ -26,9 +27,12 @@ final class Pager
     private $width;
     private $height;
     private $top = 0;
+    private $left = 0;
 
     /** @var int the height last drawn, for paging and maxTop() when $height is null */
     private $shown = 1;
+    /** @var int the columns of source last in view (the window less the scrollbar), for maxLeft() */
+    private $columns = 1;
     /** @var int|null the scrollbar's column as last drawn */
     private $barX;
     /** @var int the window's width as last drawn */
@@ -44,6 +48,7 @@ final class Pager
         $this->width = $width === null ? null : max(1, $width);
         $this->height = $height === null ? null : max(1, $height);
         $this->shown = $this->height ?? 1;
+        $this->columns = $this->width ?? 1;
     }
 
     /** The source row shown at the top of the window. */
@@ -60,6 +65,22 @@ final class Pager
     public function scrollTo(int $top): void
     {
         $this->top = max(0, min($this->maxTop(), $top));
+    }
+
+    /** The source column shown at the left edge of the window. */
+    public function left(): int
+    {
+        return $this->left;
+    }
+
+    public function maxLeft(): int
+    {
+        return max(0, $this->source->width() - $this->columns);
+    }
+
+    public function scrollLeftTo(int $left): void
+    {
+        $this->left = max(0, min($this->maxLeft(), $left));
     }
 
     public function handle(string $key): void
@@ -83,6 +104,12 @@ final class Pager
                 break;
             case 'down':
                 $this->scrollTo($this->top + 1);
+                break;
+            case 'left':
+                $this->scrollLeftTo($this->left - 1);
+                break;
+            case 'right':
+                $this->scrollLeftTo($this->left + 1);
                 break;
             case 'pageup':
                 $this->scrollTo($this->top - $this->shown);
@@ -110,6 +137,7 @@ final class Pager
         $this->width = $width === null ? $this->width : max(1, $width);
         $this->height = $height === null ? $this->height : max(1, $height);
         $this->shown = $this->height ?? $this->shown;
+        $this->columns = $this->width ?? $this->columns;
     }
 
     /** Is the cell at x, y in the window (as last drawn; for mouse clicks)? */
@@ -130,11 +158,13 @@ final class Pager
             $this->barX = $this->x + $window;
             $this->scrollbar->draw($c, $this->barX, $this->y, $this->shown, $this->source->height(), $this->top);
         }
-        $w = min($window, $this->source->width());
+        $this->columns = max(1, $window);
+        $this->scrollLeftTo($this->left);
+        $w = min($window, $this->source->width() - $this->left);
         $rows = min($this->shown, $this->source->height() - $this->top);
         for ($row = 0; $row < $rows; $row++) {
             for ($col = 0; $col < $w; $col++) {
-                [$ch, $fg, $bg, $attrs] = $this->source->cell($col, $this->top + $row);
+                [$ch, $fg, $bg, $attrs] = $this->source->cell($this->left + $col, $this->top + $row);
                 $c->put($this->x + $col, $this->y + $row, $ch, $fg, $bg, $attrs);
             }
         }
